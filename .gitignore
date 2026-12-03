@@ -2,12 +2,25 @@
 vendor/
 runs/
 __pycache__/
-*.pyc
+*.py[cod]
+$py.class
+build/
+dist/
+*.egg-info/
 .pytest_cache/
+.ruff_cache/
 .hypothesis/
+.coverage
+htmlcov/
 .env
+.env.*
 .DS_Store
 *.whl
+
+# Local Kaggle task dry-run outputs
+truco_runs/
+*.run.json
+*.task.json
 
 # Local agent skills and Kaggle CLI scaffolding (kept on disk, not published)
 .agents/

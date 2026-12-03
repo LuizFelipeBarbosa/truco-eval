@@ -12,24 +12,26 @@ three layers, and dependencies only point downward:
 | Layer | Files | May import |
 |---|---|---|
 | Engine | `truco/cards.py`, `truco/match.py` | stdlib only |
-| Model layers | `model_common.py` (shared policy), `openrouter_model.py` (OpenRouter), `kbench_model.py` (Kaggle Model Proxy) | `game_arena` harness, `requests`, `model_common` |
+| Model layers | `model_common.py` (shared policy), `openrouter_model.py` (OpenRouter chat), `kbench_model.py` (Kaggle Model Proxy), `anthropic_model.py` (Anthropic API), `decision_model.py` (OpenRouter Decisions API) | `game_arena` harness, `requests`, `anthropic`, `model_common` |
 | Orchestrator | `runner/` | `truco`, model layers, harness |
 | Kaggle tasks and ops | `kaggle_task/` | `runner` (installed from wheels on Kaggle) |
 
 `runner/` module map:
 
-- `rules_text`, `prompts`, `render`: what a seat is told.
+- `rules_text`, `prompts`, `decision_prompts`, `render`: what a seat is told.
 - `parsers`, `sampler`, `agents`: how a reply becomes an action, including re-prompts and the random fallback.
 - `heuristic`: the deterministic baseline bot.
-- `config`: `ModelConfig` (built from loose settings only through `ModelConfig.from_entry`, turned into a harness model only through `build_model`), `MatchSpec`, and `match_id` / `parse_match_id`.
-- `match_runner`, `match_log`: the match loop, per-match stats and output files. Cost and provider come from `model_common.served_cost` / `served_provider`, which serve both model layers.
+- `config`: `ModelConfig` (built from loose settings only through `ModelConfig.from_entry`, turned into a model only through `build_model`), `MatchSpec`, and `match_id` / `parse_match_id`.
+- `match_runner`, `match_log`: the match loop, per-match stats and output files. Cost and provider come from `model_common.served_cost` / `served_provider`, which serve every model layer.
 - `stats`, `ratings`, `tournament`: aggregates, Bradley–Terry ratings and round-robins.
 - `replay`: re-drives a logged match.
 - `kbench_task`: Kaggle preflight and budget.
+- `version`: source hash, Git state, and package metadata stamped into outputs.
 - `cli`: the entry point.
 
-`AMBIGUITIES.md` records every rule edge case and how it was resolved. `docs/` is a
-static snapshot of the explainer page. Treat it as an export and don't edit it by hand.
+`AMBIGUITIES.md` records every rule edge case and how it was resolved. `docs/` holds
+self-contained HTML snapshots (`inside-truco-eval.html` and `truco-eval-leaderboard.html`).
+Treat them as exports.
 
 ## Commands
 
@@ -83,6 +85,7 @@ Some files define the benchmark itself, not just the code that runs it:
 - `runner/rules_text.py`, `prompts.py`, `render.py`: the system instruction and observation text
 - `runner/parsers.py`, `sampler.py`: what counts as a legal reply
 - `runner/heuristic.py`: its thresholds are the rating anchor
+- `runner/decision_prompts.py` and `agents.DecisionAgent`: what a decision model is told, and that its top option is played. These define the decision-model track only; LLM prompts are built separately and must stay byte-identical when you change them
 - model defaults in `model_common.py` (`DEFAULT_MAX_TOKENS = 16384`, the non-retryable 4xx codes, reasoning-text handling)
 - stat or rating definitions in `stats.py` and `ratings.py`
 
@@ -113,9 +116,10 @@ way to tell versions apart, so keep these changes in commits of their own.
 - Add a `cli.main([...])` test that uses the random or heuristic bots.
 
 **Model kind**
-- Add `KIND_X` in `runner/config.py`, a branch in `ModelConfig.build_model` that lazy-imports the model layer, and the kind in `build_agent`'s LLM check.
+- Add `KIND_X` in `runner/config.py`, a branch in `ModelConfig.build_model` that lazy-imports the model layer, and the kind in `LLM_KINDS` (or its own `build_agent` branch). A `<kind>:` slug prefix needs the kind in `SLUG_PREFIX_KINDS`.
 - Update `ModelConfig.from_entry` if the kind can come from a slug, and the preflight filters (`tournament.preflight`, `kbench_task.quick_preflight`).
 - The model class subclasses the harness `MultimodalModel` and takes the token default, retry codes and `split_thoughts` from `model_common`. It defines `_generate(content, system_instruction)` and `generate_text_once(prompt_text, system_instruction=None)` (one request, no harness retry; the preflights call it). Its `response_for_logging` must include `provider` and `usage.cost` (USD), or cost shows as n/a.
+- A decision-style kind (state plus typed questions, no text) is not a harness model: follow `decision_model.DecisionModel` (`decide_once` without retry for the preflight, `decide` with the harness retry policy, a `GenerateReturn` whose `response_for_logging` has `provider`, `usage.cost` and `answers`) and drive it from `agents.DecisionAgent`.
 - A new top-level module must be added to both `[tool.hatch.build.targets.wheel] only-include` and `runner.version.PACKAGE_FILES` (a test checks they match).
 
 **Per-match stat**
@@ -184,6 +188,7 @@ way to tell versions apart, so keep these changes in commits of their own.
 
 ## Things that cost money or act outside the repo: ask first
 
+- **Anthropic runs** (`anthropic:` slugs) bill the user's Anthropic credits; pass `ANTHROPIC_API_KEY=...` inline the same way. Opus 5.5 costs about 40× Haiku 5.5 per token.
 - **OpenRouter runs** (`runner.cli run|tournament` with model slugs) bill the user's key. A preflight request is made per model. Pass the key inline (`OPENROUTER_API_KEY=... uv run ...`), because it is not exported in agent shells.
 - **Kaggle:**
   - `kaggle b t push` runs a task as soon as it is pushed, and spends the Model Proxy quota.
