@@ -21,7 +21,12 @@ KIND_OPENROUTER = "openrouter"
 KIND_RANDOM = "random"
 KIND_HEURISTIC = "heuristic"
 KIND_KBENCH = "kbench"  # Kaggle Model Proxy, only inside kaggle_benchmarks
+KIND_DECISION = "decision"  # OpenRouter Decisions API (Jev, Clef, pplx-decider, ...)
+KIND_ANTHROPIC = "anthropic"  # Claude through the Anthropic Messages API
 BOT_KINDS = (KIND_RANDOM, KIND_HEURISTIC)
+LLM_KINDS = (KIND_OPENROUTER, KIND_KBENCH, KIND_ANTHROPIC)
+# A slug written "<kind>:<slug>" selects that kind (the prefix is dropped).
+SLUG_PREFIX_KINDS = (KIND_DECISION, KIND_ANTHROPIC)
 
 _MATCH_ID = re.compile(r"seed(-?\d+)_(orig|dup)")
 
@@ -55,13 +60,19 @@ class ModelConfig:
                  max_reprompts: int | None = None) -> ModelConfig:
     """Build a config from a models-file entry, CLI values or a ``to_dict()`` record.
 
-    Without ``kind``, slug ``random`` or ``heuristic`` (any case) selects that bot and any
-    other slug is an OpenRouter model. A bot keeps only its label (default: the kind) and
+    Without ``kind``, slug ``random`` or ``heuristic`` (any case) selects that bot, a slug
+    prefixed ``decision:`` or ``anthropic:`` selects that kind (the prefix is dropped) and
+    any other slug is an OpenRouter chat model. A bot keeps only its label (default: the kind) and
     ``max_reprompts``. ``max_reprompts``, when given, overrides the entry's. Missing or
     ``None`` fields take the defaults; other keys, such as ``display``, are ignored.
     """
     slug = entry.get("slug") or ""
-    kind = entry.get("kind") or (slug.lower() if slug.lower() in BOT_KINDS else KIND_OPENROUTER)
+    kind = entry.get("kind")
+    prefix, sep, rest = slug.partition(":")
+    if sep and prefix in SLUG_PREFIX_KINDS and kind in (None, prefix):
+      kind, slug = prefix, rest
+    if not kind:
+      kind = slug.lower() if slug.lower() in BOT_KINDS else KIND_OPENROUTER
     if max_reprompts is None:
       max_reprompts = entry.get("max_reprompts")
     if max_reprompts is None:
@@ -92,24 +103,38 @@ class ModelConfig:
   def to_dict_no_display(self) -> dict[str, Any]:
     return dataclasses.asdict(self)
 
-  def build_model(self) -> model_generation.Model:
-    """The harness model behind an LLM config; raises ``ValueError`` for a bot."""
+  def build_model(self) -> model_generation.Model | Any:
+    """The model behind an LLM or decision config; raises ``ValueError`` for a bot.
+
+    A decision config builds a ``decision_model.DecisionModel``, which is not a harness model.
+    """
     # Model layers are imported lazily so the engine/runner tests never need their SDKs.
+    if self.kind == KIND_ANTHROPIC:
+      from anthropic_model import AnthropicModel  # pylint: disable=import-outside-toplevel
+
+      return AnthropicModel(self.slug, model_options=dict(self.model_options),
+                            api_options=dict(self.api_options), base_url=self.base_url)
     if self.kind == KIND_KBENCH:
       from kbench_model import KbenchModel  # pylint: disable=import-outside-toplevel
 
       return KbenchModel(self.slug, model_options=dict(self.model_options),
                          api_options=dict(self.api_options))
-    if self.kind != KIND_OPENROUTER:
-      raise ValueError(f"Model kind {self.kind!r} has no model")
-    from openrouter_model import OpenRouterModel  # pylint: disable=import-outside-toplevel
-
+    # OpenRouter chat and decision models share provider pinning and base-URL overrides.
     options = dict(self.model_options)
     if self.provider is not None:
       options["provider"] = self.provider
     kwargs: dict[str, Any] = {}
     if self.base_url:
       kwargs["base_url"] = self.base_url
+    if self.kind == KIND_DECISION:
+      from decision_model import DecisionModel  # pylint: disable=import-outside-toplevel
+
+      return DecisionModel(self.slug, model_options=options,
+                           api_options=dict(self.api_options), **kwargs)
+    if self.kind != KIND_OPENROUTER:
+      raise ValueError(f"Model kind {self.kind!r} has no model")
+    from openrouter_model import OpenRouterModel  # pylint: disable=import-outside-toplevel
+
     return OpenRouterModel(self.slug, model_options=options,
                            api_options=dict(self.api_options), **kwargs)
 
@@ -120,7 +145,10 @@ class ModelConfig:
       from runner.heuristic import HeuristicBotAgent  # pylint: disable=import-outside-toplevel
 
       return HeuristicBotAgent()
-    if self.kind not in (KIND_OPENROUTER, KIND_KBENCH):
+    if self.kind == KIND_DECISION:
+      return truco_agents.DecisionAgent(self.build_model(), self.display,
+                                        max_reprompts=self.max_reprompts)
+    if self.kind not in LLM_KINDS:
       raise ValueError(f"Unknown model kind {self.kind!r}")
     return truco_agents.LLMAgent(self.build_model(), self.display,
                                  max_reprompts=self.max_reprompts)

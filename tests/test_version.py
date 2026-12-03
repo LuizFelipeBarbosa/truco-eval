@@ -95,7 +95,8 @@ def test_code_version_records_git_commit_and_scoped_dirty_state(tmp_path, monkey
   assert calls == [
       ["git", "rev-parse", "HEAD"],
       ["git", "status", "--porcelain", "--", "truco", "runner", "model_common.py",
-       "openrouter_model.py", "kbench_model.py"],
+       "openrouter_model.py", "kbench_model.py", "decision_model.py",
+       "anthropic_model.py"],
   ]
 
 

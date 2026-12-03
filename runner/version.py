@@ -12,7 +12,8 @@ from typing import Any
 
 import runner
 
-PACKAGE_FILES = ("truco", "runner", "model_common.py", "openrouter_model.py", "kbench_model.py")
+PACKAGE_FILES = ("truco", "runner", "model_common.py", "openrouter_model.py", "kbench_model.py",
+                 "decision_model.py", "anthropic_model.py")
 
 
 def source_sha256(root: str) -> str:

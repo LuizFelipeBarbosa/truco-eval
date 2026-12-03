@@ -14,7 +14,7 @@ from typing import Any, Callable, Sequence
 from runner import ratings
 from runner import stats as truco_stats
 from runner import version as truco_version
-from runner.config import BOT_KINDS, KIND_HEURISTIC, MatchSpec, ModelConfig
+from runner.config import BOT_KINDS, KIND_DECISION, KIND_HEURISTIC, MatchSpec, ModelConfig
 from runner.match_runner import make_spec, play_match
 from truco.match import TEAMS
 
@@ -95,6 +95,14 @@ def pairing_dir(out_root: str, a: ModelConfig, b: ModelConfig) -> str:
   return os.path.join(out_root, f"{_slug(a.display)}__vs__{_slug(b.display)}")
 
 
+# Two options: several decision providers reject a choice with fewer (every Truco decision
+# has at least two legal actions, since FOLD is legal whenever a card can be played).
+PREFLIGHT_DECISION_QUESTIONS = {
+    "action": {"type": "choice", "instructions": "Pick FOLD.",
+               "criteria": {"FOLD": "Fold.", "ACCEPT": "Accept."}},
+}
+
+
 def preflight(models: Sequence[ModelConfig]) -> dict[str, str]:
   """One tiny request per model; returns {label: error} for models that fail."""
   from game_arena.harness import model_generation  # pylint: disable=import-outside-toplevel
@@ -104,8 +112,11 @@ def preflight(models: Sequence[ModelConfig]) -> dict[str, str]:
     if m.kind in BOT_KINDS:
       continue
     try:
-      m.build_model().generate_with_text_input(model_generation.ModelTextInput(
-          prompt_text="Reply with exactly: Final Answer: FOLD"))
+      if m.kind == KIND_DECISION:
+        m.build_model().decide_once("Preflight check.", PREFLIGHT_DECISION_QUESTIONS)
+      else:
+        m.build_model().generate_with_text_input(model_generation.ModelTextInput(
+            prompt_text="Reply with exactly: Final Answer: FOLD"))
     except Exception as e:  # pylint: disable=broad-exception-caught
       errors[m.display] = f"{type(e).__name__}: {str(e)[:300]}"
   return errors

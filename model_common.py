@@ -1,16 +1,20 @@
-"""Code shared by the model layers (``openrouter_model``, ``kbench_model``).
+"""Code shared by the model layers (``openrouter_model``, ``kbench_model``,
+``anthropic_model``, ``decision_model``).
 
-Both layers return ``GenerateReturn`` objects whose ``response_for_logging`` is
+Every layer returns ``GenerateReturn`` objects whose ``response_for_logging`` is
 OpenRouter-shaped: ``provider`` names the backend that served the request and
 ``usage.cost`` is the cost in USD. The match stats read those two fields
 through :func:`served_provider` and :func:`served_cost`, whichever layer made
-the request.
+the request. A decision-model response also carries ``answers`` (every
+option's probability), read through :func:`served_answers`.
 
-The policy both layers apply:
+The policy the layers apply:
 
-* ``max_tokens`` defaults to :data:`DEFAULT_MAX_TOKENS` (a benchmark default).
+* ``max_tokens`` defaults to :data:`DEFAULT_MAX_TOKENS` (a benchmark default; the
+  chat layers only, since decision models generate no text).
 * An HTTP 4xx other than 408/429 is never retried (``DoNotRetryError``);
-  everything else is left to the harness's retry decorator.
+  everything else is retried (the harness's retry decorator, or the same
+  policy in ``decision_model``).
 * Reasoning text returned out of band is wrapped in ``<think>`` tags in
   ``main_response_and_thoughts``; without it, inline ``<think>`` tags in the
   reply are split off the main response.
@@ -69,3 +73,10 @@ def served_cost(generate_return: model_generation.GenerateReturn) -> float | Non
   usage = response.get("usage") or {}
   cost = usage.get("cost")
   return float(cost) if cost is not None else None
+
+
+def served_answers(generate_return: model_generation.GenerateReturn) -> dict[str, Any] | None:
+  """Return a decision model's ``answers`` (with probabilities), or ``None`` for a chat reply."""
+  response = generate_return.response_for_logging or {}
+  answers = response.get("answers")
+  return answers if isinstance(answers, dict) else None

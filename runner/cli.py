@@ -47,8 +47,12 @@ def build_parser() -> argparse.ArgumentParser:
   sub = p.add_subparsers(dest="command", required=True)
 
   run = sub.add_parser("run", help="play seeded matches between two model configurations")
-  run.add_argument("--team-a", required=True, help="OpenRouter slug, 'random', or 'heuristic'")
-  run.add_argument("--team-b", required=True, help="OpenRouter slug, 'random', or 'heuristic'")
+  run.add_argument("--team-a", required=True,
+                   help="OpenRouter slug, 'anthropic:<model>' for Claude via the Anthropic API, "
+                        "'decision:<slug>' for a decision model, 'random', or 'heuristic'")
+  run.add_argument("--team-b", required=True,
+                   help="OpenRouter slug, 'anthropic:<model>' for Claude via the Anthropic API, "
+                        "'decision:<slug>' for a decision model, 'random', or 'heuristic'")
   for t in ("a", "b"):
     run.add_argument(f"--team-{t}-options", help="JSON dict or path: temperature, top_p, top_k, max_tokens, reasoning, ...")
     run.add_argument(f"--team-{t}-provider", help='JSON dict or path, e.g. {"order":["DeepInfra"],"allow_fallbacks":false}')
@@ -62,15 +66,17 @@ def build_parser() -> argparse.ArgumentParser:
   run.add_argument("--out", required=True, help="output directory")
   run.add_argument("--parallel", type=int, default=1, help="matches to play concurrently")
   run.add_argument("--max-reprompts", type=int, default=1)
-  run.add_argument("--base-url", help="override the chat-completions URL (self-hosted endpoints)")
+  run.add_argument("--base-url",
+                   help="override the chat-completions (or decisions) URL (self-hosted endpoints)")
   run.add_argument("--verbose", action="store_true")
   run.add_argument("--no-isolation-check", action="store_true",
                    help="skip the runtime hidden-card check on every prompt")
 
   tr = sub.add_parser("tournament", help="round-robin: every pairing of the given models")
   tr.add_argument("--models-file", required=True,
-                  help='JSON list of {"slug","label","provider","model_options","api_options","base_url"} '
-                       '(slug "random" or "heuristic" for a bot)')
+                  help='JSON list of {"slug","label","kind","provider","model_options","api_options",'
+                       '"base_url"} (slug "random" or "heuristic" for a bot; kind "anthropic" or '
+                       '"decision", or a slug prefixed "anthropic:" or "decision:", for those layers)')
   tr.add_argument("--seeds", type=int, default=100)
   tr.add_argument("--start-seed", type=int, default=0)
   tr.add_argument("--duplicate", action=argparse.BooleanOptionalAction, default=True)

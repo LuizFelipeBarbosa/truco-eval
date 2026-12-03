@@ -1,4 +1,4 @@
-"""A fake harness model that answers prompts by reading the legal list."""
+"""Fake models: a harness model that reads the legal list, and a decision model."""
 
 from __future__ import annotations
 
@@ -51,5 +51,39 @@ class FakeModel:
         request_for_logging={"model": self._model_name},
         response_for_logging={"provider": "Fake", "usage": {"cost": 0.001}},
         prompt_tokens=100, generation_tokens=20, total_tokens=120, reasoning_tokens=0,
+        duration_success_only_secs=0.0,
+    )
+
+
+class FakeDecisionModel:
+  """Answers a decision request with a random option; sometimes with a non-option."""
+
+  def __init__(self, seed: int = 0, illegal_prob: float = 0.0, choices: list[str] | None = None):
+    self._rng = random.Random(seed)
+    self._illegal_prob = illegal_prob
+    self._choices = list(choices or [])
+    self.calls: list[tuple[object, dict]] = []
+
+  def decide(self, state, questions):
+    self.calls.append((state, questions))
+    name, question = next(iter(questions.items()))
+    options = list(question["criteria"])
+    if self._choices:
+      choice = self._choices.pop(0)
+    elif self._rng.random() < self._illegal_prob:
+      choice = "DOZE PLEASE"
+    else:
+      choice = self._rng.choice(options)
+    probabilities = {o: (0.7 if o == choice else 0.3 / max(1, len(options) - 1)) for o in options}
+    response = {
+        "model": "fake/decider", "provider": "Fake",
+        "answers": {name: {"type": "choice", "choice": choice, "confidence": 0.7,
+                           "probabilities": probabilities}},
+        "usage": {"input_tokens": 400, "output_tokens": 0, "cost": 0.00001},
+    }
+    return model_generation.GenerateReturn(
+        main_response=choice, main_response_and_thoughts=choice,
+        request_for_logging={"model": "fake/decider", "state": state, "questions": questions},
+        response_for_logging=response, prompt_tokens=400, generation_tokens=0, total_tokens=400,
         duration_success_only_secs=0.0,
     )

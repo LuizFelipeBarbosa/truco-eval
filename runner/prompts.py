@@ -35,42 +35,38 @@ Talk: <optional message to the table, at most 200 characters, or omit this line>
 Final Answer: <one action copied exactly from the legal action list>
 {rethink_prompt}"""
 
-CARD_PLAY = """{readable_state_str}
+CARD_PLAY_SITUATION = """{readable_state_str}
 
 It is your turn, seat {seat} (Team {team}). You may play a card{raise_clause}, or fold.
 The legal actions are exactly:
-{legal_actions}
+{legal_actions}"""
+CARD_PLAY = CARD_PLAY_SITUATION + "\n\n" + _ANSWER_FORMAT
 
-""" + _ANSWER_FORMAT
-
-RAISE_RESPONSE = """{readable_state_str}
+RAISE_RESPONSE_SITUATION = """{readable_state_str}
 
 Seat {caller_seat} (Team {calling_team}) has called {call_name} (stake would become {call_value}). \
 You, seat {seat} (Team {team}), must respond before any card is played: ACCEPT (stake becomes {call_value} and your team gains the right to raise), \
 DECLINE (hand ends now, Team {calling_team} scores {pre_call_stake}){raise_back_clause}.
 The legal actions are exactly:
-{legal_actions}
+{legal_actions}"""
+RAISE_RESPONSE = RAISE_RESPONSE_SITUATION + "\n\n" + _ANSWER_FORMAT
 
-""" + _ANSWER_FORMAT
-
-MAO_DE_ONZE = """{readable_state_str}
+MAO_DE_ONZE_SITUATION = """{readable_state_str}
 
 MÃO DE ONZE: your team has 11 points. You, seat {seat}, decide for Team {team}. \
 Both partners' cards are shown above. MAO_PLAY plays this hand for a fixed stake of 3 with no raises allowed (folding stays allowed); \
 MAO_FORFEIT gives the opponents 1 point and deals the next hand.
 The legal actions are exactly:
-{legal_actions}
+{legal_actions}"""
+MAO_DE_ONZE = MAO_DE_ONZE_SITUATION + "\n\n" + _ANSWER_FORMAT
 
-""" + _ANSWER_FORMAT
-
-MAO_DE_FERRO = """{readable_state_str}
+MAO_DE_FERRO_SITUATION = """{readable_state_str}
 
 MÃO DE FERRO: both teams have 11 points. This hand is played blind for a stake of 1, no raises; the winner of the hand wins the match. \
 You cannot see your cards. Choose a face-down position to play (each card is revealed when played), or fold.
 The legal actions are exactly:
-{legal_actions}
-
-""" + _ANSWER_FORMAT
+{legal_actions}"""
+MAO_DE_FERRO = MAO_DE_FERRO_SITUATION + "\n\n" + _ANSWER_FORMAT
 
 RETHINK = """
 Your previous reply did not contain exactly one legal action, so it was rejected. Your previous reply was:
@@ -80,6 +76,15 @@ Your previous reply did not contain exactly one legal action, so it was rejected
 Answer again now. The legal actions are exactly:
 {legal_actions}
 End with "Final Answer: X" where X is copied exactly from that list. If this reply is also illegal, a uniformly random legal action will be played for you."""
+
+# The situation alone (state, decision and legal list) is also what a decision model is
+# told (``runner.decision_prompts``); the LLM templates append the answer format.
+SITUATION_BY_DECISION_TYPE = {
+    DECISION_TYPE_CARD_PLAY: CARD_PLAY_SITUATION,
+    DECISION_TYPE_RAISE_RESPONSE: RAISE_RESPONSE_SITUATION,
+    DECISION_TYPE_MAO_DE_ONZE: MAO_DE_ONZE_SITUATION,
+    DECISION_TYPE_MAO_DE_FERRO: MAO_DE_FERRO_SITUATION,
+}
 
 TEMPLATE_BY_DECISION_TYPE = {
     DECISION_TYPE_CARD_PLAY: CARD_PLAY,

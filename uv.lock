@@ -4143,6 +4143,7 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "absl-py" },
+    { name = "anthropic" },
     { name = "game-arena" },
     { name = "requests" },
     { name = "tenacity" },
@@ -4159,6 +4160,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "absl-py", specifier = ">=2.1" },
+    { name = "anthropic", specifier = ">=1.6" },
     { name = "game-arena", git = "https://github.com/google-deepmind/game_arena?rev=6ddcc7dac06321472f2f22fabdeceab97eebeb73" },
     { name = "requests", specifier = ">=2.31" },
     { name = "tenacity", specifier = ">=8" },

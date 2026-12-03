@@ -1,13 +1,13 @@
-"""Seat agents: LLM-backed (via the sampler), random bot, and scripted (tests)."""
+"""Seat agents: LLM-backed (via the sampler), decision-model-backed, random bot, and scripted."""
 
 from __future__ import annotations
 
 import dataclasses
-from typing import Any, Callable, Protocol, Sequence
+from typing import Any, Callable, Mapping, Protocol, Sequence
 
 from game_arena.harness import model_generation, samplers
 
-from runner import render
+from runner import decision_prompts, render
 from runner.sampler import TrucoSampler
 
 
@@ -82,4 +82,67 @@ class LLMAgent:
         generate_returns=list(out.generate_returns),
         illegal=aux["illegal"],
         extracted_action=out.extracted_action,
+    )
+
+
+class DecisionModelLike(Protocol):
+  """What ``DecisionAgent`` needs from ``decision_model.DecisionModel``."""
+
+  def decide(self, state: Any,
+             questions: Mapping[str, Any]) -> model_generation.GenerateReturn:
+    ...
+
+
+class DecisionAgent:
+  """One seat driven by a decision model: one ``choice`` question over the legal actions.
+
+  The action is the model's top option (its ``choice``, not a sample). The
+  illegal-action policy is the sampler's: a reply that is not exactly one legal
+  action is recorded and the identical request is asked again, up to
+  ``max_reprompts`` times, then a random legal action is drawn from the
+  fallback stream. There is no rethink text, since the options are already the
+  legal list. A decision model never talks.
+  """
+
+  def __init__(self, model: DecisionModelLike, name: str, *, max_reprompts: int = 1):
+    self.name = name
+    self._model = model
+    self._max_reprompts = max_reprompts
+
+  def decide(self, observation, legal_actions, fallback_fn) -> Decision:
+    legal = list(legal_actions)
+    state = decision_prompts.build_state(observation, legal)
+    questions = decision_prompts.build_questions(observation, legal)
+    text = decision_prompts.prompt_text(state, questions)
+    attempts: list[dict[str, Any]] = []
+    generate_returns: list[model_generation.GenerateReturn] = []
+    illegal: list[dict[str, Any]] = []
+    chosen: str | None = None
+    for attempt in range(self._max_reprompts + 1):
+      generate_return = self._model.decide(state, questions)
+      generate_returns.append(generate_return)
+      reply = generate_return.main_response or ""
+      matched = reply if reply in legal else None
+      attempts.append({
+          "attempt": attempt, "prompt_text": text, "extracted_action": reply or None,
+          "matched_action": matched, "quoted_generation": None,
+      })
+      if matched is not None:
+        chosen = matched
+        break
+      illegal.append({
+          "attempt": attempt, "raw_response": reply, "extracted_action": reply or None,
+          "legal_actions": legal, "prompt_text": text,
+      })
+    fallback = chosen is None
+    if fallback:
+      chosen = fallback_fn()
+      assert chosen in legal
+    return Decision(
+        action=chosen,
+        source="fallback" if fallback else "model",
+        prompts=attempts,
+        generate_returns=generate_returns,
+        illegal=illegal,
+        extracted_action=attempts[-1]["extracted_action"],
     )

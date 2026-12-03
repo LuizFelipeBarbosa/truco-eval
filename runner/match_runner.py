@@ -173,7 +173,7 @@ def play_match(
             "legal_actions": legal, "quoted_generation": prompt.get("quoted_generation"),
         })
         if gr is not None:
-          logger.event({
+          response_event = {
               "source": "runner", "type": "response", "seat": seat, "hand": engine.hand_index,
               "trick": engine.trick_index, "attempt": prompt["attempt"],
               "model": seat_configs[seat].display,
@@ -190,7 +190,11 @@ def play_match(
                   "cost_usd": model_common.served_cost(gr),
               },
               "duration_secs": gr.duration_success_only_secs,
-          })
+          }
+          answers = model_common.served_answers(gr)
+          if answers is not None:  # decision models: every option's probability
+            response_event["answers"] = answers
+          logger.event(response_event)
       for rec in decision.illegal:
         logger.event({
             "source": "runner", "type": "illegal_action", "seat": seat, "hand": engine.hand_index,
