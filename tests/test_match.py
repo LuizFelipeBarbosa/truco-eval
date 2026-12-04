@@ -1,4 +1,4 @@
-"""Full matches through the orchestrator with fake LLMs: isolation, logging, duplicates."""
+"""Match runner, logging, isolation auditing, and replay tests."""
 
 from __future__ import annotations
 
@@ -11,14 +11,19 @@ from game_arena.harness import model_generation
 import pytest
 
 from runner import agents as truco_agents
-from runner import match_runner
+from runner import match as truco_match
 from runner.config import ModelConfig
-from runner.match_log import MatchLogger
-from runner.match_runner import IsolationViolation, make_spec, play_match, redact_talk
-from runner.replay import replay_file
-from tests.fake_model import FakeModel, legal_from_prompt
-from truco import cards as C
-from truco.match import TrucoMatch, team_of
+from runner.match import (
+  IsolationViolation,
+  MatchLogger,
+  make_spec,
+  play_match,
+  redact_talk,
+  replay_file,
+)
+from tests.conftest import FakeModel, legal_from_prompt
+import truco as C
+from truco import TrucoMatch, team_of
 
 RANDOM_A = ModelConfig(kind="random", label="botA")
 RANDOM_B = ModelConfig(kind="random", label="botB")
@@ -39,9 +44,9 @@ def _events(out_dir, name="transcript.jsonl"):
 def test_match_runner_imports_without_openrouter_dependencies():
   code = (
       "import sys; "
-      "import runner.match_runner, runner.tournament, runner.kbench_task; "
-      "assert 'openrouter_model' not in sys.modules; "
-      "assert 'requests' not in sys.modules"
+      "import runner.match, runner.tournament; "
+      "assert 'requests' not in sys.modules; "
+      "assert 'anthropic' not in sys.modules"
   )
   subprocess.run([sys.executable, "-c", code], check=True)
 
@@ -63,7 +68,7 @@ def test_base_exception_closes_transcript(tmp_path, monkeypatch):
       super().__init__(out_dir)
       instances.append(self)
 
-  monkeypatch.setattr(match_runner, "MatchLogger", RecordingLogger)
+  monkeypatch.setattr(truco_match, "MatchLogger", RecordingLogger)
   spec = make_spec(30, RANDOM_A, RANDOM_B, out_root=str(tmp_path))
   with pytest.raises(StopMatch):
     play_match(spec, {seat: RaisingAgent() for seat in range(4)})
@@ -177,7 +182,7 @@ def test_failed_match_attaches_partial_cost_and_closes_transcript(tmp_path, monk
       super().__init__(out_dir)
       instances.append(self)
 
-  monkeypatch.setattr(match_runner, "MatchLogger", RecordingLogger)
+  monkeypatch.setattr(truco_match, "MatchLogger", RecordingLogger)
   spec = make_spec(31, RANDOM_A, RANDOM_B, out_root=str(tmp_path))
   agent = RaisingAgent()
   with pytest.raises(RuntimeError) as caught:
@@ -318,8 +323,7 @@ def test_illegal_reply_that_quotes_talk_and_names_hidden_cards(tmp_path):
 
 
 def test_replay_reproduces_truncated_talk(tmp_path):
-  from runner.replay import replay_events
-  from truco.match import TrucoMatch
+  from runner.match import replay_events
   m = TrucoMatch(3)
   m.apply_action(0, m.legal_actions(0)[0], talk="y" * 350)
   m.apply_action(1, m.legal_actions(1)[0], talk="short")
@@ -327,3 +331,15 @@ def test_replay_reproduces_truncated_talk(tmp_path):
   assert any(e["type"] == "talk_truncated" for e in events)
   rebuilt, identical = replay_events(events)
   assert identical
+
+
+def test_replay_events_only_replays_seed_derived_deals_not_scripted_deals():
+  from runner.match import replay_events
+  from tests.conftest import deal
+
+  d = deal("3♠ 6♠ 7♠", "2♠ 6♦ 7♦", "3♦ 6♣ 7♣", "2♦ 6♥ 7♥", vira="4♦")
+  m = TrucoMatch(0, 4, scripted_deals=[d])
+  m.apply_action(0, "PLAY 3♠")
+  # match_start records seed=0 without scripted_deals, so replaying fails against the seeded deal.
+  with pytest.raises(C.IllegalActionError):
+    replay_events(m.events)

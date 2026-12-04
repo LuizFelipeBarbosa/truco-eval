@@ -1,0 +1,425 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Truco Eval Leaderboard</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: one left-aligned reading column; data blocks (tables, matrix) run full column width in their own scrollers. */
+:root {
+  --bg: #f1f4f1;
+  --surface: #ffffff;
+  --sunk: #e6ebe7;
+  --ink: #17201c;
+  --muted: #5a6760;
+  --line: #d3dbd5;
+  --felt: #1d6a52;      /* card-table green: accent, wins */
+  --copas: #b3342b;     /* hearts red: losses, warnings */
+  --ouro: #a8740f;      /* the anchor bot */
+  --font-display: "Bricolage Grotesque", "Avenir Next", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0e1512; --surface: #151e1a; --sunk: #1b2621; --ink: #e3eae5; --muted: #95a39b;
+    --line: #2a3832; --felt: #52b893; --copas: #e66a5f; --ouro: #d8a73c; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0e1512; --surface: #151e1a; --sunk: #1b2621; --ink: #e3eae5; --muted: #95a39b;
+  --line: #2a3832; --felt: #52b893; --copas: #e66a5f; --ouro: #d8a73c; color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+body {
+  background: var(--bg); color: var(--ink);
+  font: 400 15px/1.6 var(--font-body);
+  padding-inline: 16px; padding-block: 0 64px;
+}
+.wrap { max-width: 1060px; margin: 0 auto; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; margin: 0; line-height: 1.1; }
+h1 { font-size: clamp(2.2rem, 5.5vw, 3.6rem); font-weight: 800; letter-spacing: -0.02em; }
+h2 { font-size: clamp(1.45rem, 3vw, 1.9rem); font-weight: 700; letter-spacing: -0.01em; }
+h3 { font-size: 1.08rem; font-weight: 700; }
+p { margin: 0; max-width: 68ch; }
+.muted { color: var(--muted); }
+.eyebrow { font: 500 0.75rem/1 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--felt); }
+.num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+code, .mono { font-family: var(--font-mono); font-size: 0.88em; }
+a { color: var(--felt); }
+:focus-visible { outline: 2px solid var(--felt); outline-offset: 2px; }
+
+header { padding-block: 48px 28px; display: grid; gap: 14px; border-bottom: 1px solid var(--line); }
+.suits { font-size: 1.1rem; letter-spacing: 0.3em; }
+.suits .r { color: var(--copas); }
+.lede { font-size: 1.08rem; }
+.facts { display: flex; flex-wrap: wrap; gap: 10px 28px; margin-top: 8px; }
+.fact { display: grid; gap: 2px; }
+.fact b { font: 700 1.5rem/1.1 var(--font-display); font-variant-numeric: tabular-nums; }
+.fact span { font-size: 0.8rem; color: var(--muted); }
+
+section { padding-block: 44px 8px; display: grid; gap: 16px; }
+.sechead { display: grid; gap: 8px; }
+.scroll { overflow-x: auto; min-width: 0; -webkit-overflow-scrolling: touch; }
+
+/* Standings */
+table { border-collapse: collapse; width: 100%; }
+th, td { text-align: left; padding: 9px 10px; vertical-align: middle; }
+thead th { font: 500 0.72rem/1.3 var(--font-mono); letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted); border-bottom: 1px solid var(--line); white-space: nowrap; vertical-align: bottom; }
+tbody td { border-bottom: 1px solid var(--line); }
+td.r, th.r { text-align: right; }
+.standings { min-width: 900px; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; }
+.standings tr.tierbreak td { border-top: 2px solid var(--ink); }
+.tierpill { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; font: 700 0.85rem/1 var(--font-display); background: var(--sunk); }
+.tierpill.t1 { background: var(--ouro); color: var(--surface); }
+.model { font-weight: 600; white-space: nowrap; }
+.slug { display: block; font: 400 0.74rem/1.3 var(--font-mono); color: var(--muted); }
+.tag { display: inline-block; font: 500 0.68rem/1 var(--font-mono); letter-spacing: 0.04em; text-transform: uppercase; padding: 3px 6px; border-radius: 3px; border: 1px solid var(--ouro); color: var(--ouro); margin-left: 6px; vertical-align: 2px; }
+.ci { display: block; font: 400 0.74rem/1.3 var(--font-mono); color: var(--muted); white-space: nowrap; }
+.neg { color: var(--copas); }
+.pos { color: var(--felt); }
+svg text { font-family: var(--font-mono); }
+.boundaries { display: flex; flex-wrap: wrap; gap: 8px; }
+.boundary { font-size: 0.82rem; padding: 6px 10px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); }
+.boundary.weak { border-style: dashed; border-color: var(--copas); }
+.boundary b { font-family: var(--font-mono); font-weight: 500; }
+.notes { font-size: 0.86rem; color: var(--muted); display: grid; gap: 4px; }
+
+/* Head to head */
+.h2h { border-collapse: separate; border-spacing: 3px; min-width: 720px; }
+.h2h th { font: 500 0.74rem/1.25 var(--font-mono); color: var(--muted); padding: 6px; text-align: center; }
+.h2h th.rowh { text-align: right; white-space: nowrap; color: var(--ink); font-family: var(--font-body); font-size: 0.85rem; font-weight: 600; }
+.h2h td { text-align: center; padding: 8px 4px; border-radius: 4px; color: var(--ink); }
+.h2h td .wr { font: 500 0.98rem/1.1 var(--font-mono); font-variant-numeric: tabular-nums; display: block; }
+.h2h td .rec { font: 400 0.7rem/1.2 var(--font-mono); color: var(--muted); display: block; margin-top: 2px; }
+.h2h td.self { background: var(--sunk); color: var(--muted); }
+.legend { display: flex; align-items: center; gap: 10px; font-size: 0.8rem; color: var(--muted); flex-wrap: wrap; }
+.ramp { width: 180px; height: 10px; border-radius: 2px; background: linear-gradient(90deg, color-mix(in oklab, var(--copas) 70%, var(--surface)), var(--surface), color-mix(in oklab, var(--felt) 70%, var(--surface))); border: 1px solid var(--line); }
+
+/* Play style */
+.style { min-width: 860px; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; }
+.bar { display: grid; grid-template-columns: 44px 1fr; align-items: center; gap: 8px; min-width: 110px; }
+.bar i { display: block; height: 8px; background: var(--felt); border-radius: 1px; }
+.bar.red i { background: var(--copas); }
+.bar .track { background: var(--sunk); border-radius: 1px; }
+.reads { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px 28px; }
+.reads p { font-size: 0.93rem; }
+.reads b { font-family: var(--font-display); }
+
+/* Pipeline */
+.steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 0; counter-reset: step; }
+.step { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 0 16px; position: relative; }
+.step::before {
+  counter-increment: step; content: counter(step);
+  width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center;
+  font: 700 1rem/1 var(--font-display); background: var(--ink); color: var(--bg); position: relative; z-index: 1;
+}
+.step::after { content: ""; position: absolute; left: 18px; top: 38px; bottom: 0; width: 2px; background: var(--line); }
+.step:last-child::after { display: none; }
+.step > div { padding-bottom: 26px; display: grid; gap: 8px; min-width: 0; }
+.step h3 { padding-top: 7px; }
+.step .where { font: 400 0.76rem/1.4 var(--font-mono); color: var(--muted); }
+.loop { border: 1px solid var(--line); border-radius: 6px; background: var(--surface); padding: 12px 14px; display: grid; gap: 8px; }
+.flow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 0.85rem; }
+.chip { font-family: var(--font-mono); font-size: 0.78rem; padding: 4px 8px; border-radius: 3px; background: var(--sunk); white-space: nowrap; }
+.chip.ok { background: color-mix(in oklab, var(--felt) 20%, var(--surface)); }
+.chip.bad { background: color-mix(in oklab, var(--copas) 18%, var(--surface)); }
+.arrow { color: var(--muted); }
+
+/* Worked example */
+.example { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; display: grid; grid-template-rows: auto 1fr; min-width: 0; }
+.panel .ph { font: 500 0.72rem/1 var(--font-mono); letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted); padding: 10px 12px; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.panel pre { margin: 0; padding: 12px; font: 400 0.76rem/1.5 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 420px; overflow-y: auto; }
+.panel pre .hl { background: color-mix(in oklab, var(--felt) 22%, transparent); }
+.panel pre .r { color: var(--copas); }
+.verdict { padding: 12px 14px; border-left: 3px solid var(--copas); background: var(--surface); font-size: 0.93rem; border-radius: 0 6px 6px 0; }
+.verdict p { max-width: none; }
+
+/* Caveats */
+.caveats { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px 28px; }
+.caveats div { display: grid; gap: 4px; }
+.caveats p { font-size: 0.92rem; }
+footer { margin-top: 48px; padding-top: 18px; border-top: 1px solid var(--line); font-size: 0.82rem; color: var(--muted); display: grid; gap: 4px; }
+footer p { max-width: none; }
+
+@media (max-width: 560px) {
+  header { padding-block: 32px 22px; }
+  .step { grid-template-columns: 40px minmax(0, 1fr); gap: 0 12px; }
+  .step::before { width: 32px; height: 32px; font-size: 0.9rem; }
+  .step::after { left: 15px; top: 32px; }
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <div class="suits" aria-hidden="true">♣ <span class="r">♥</span> ♠ <span class="r">♦</span></div>
+  <div class="eyebrow">Truco Paulista · LLM benchmark · Kaggle round-robin</div>
+  <h1>Truco Eval Leaderboard</h1>
+  <p class="lede">Five low-cost models from Kaggle's Model Proxy and one rule-based bot play four-player Truco Paulista: two teams of partners, first to 12 points. Every seed is played twice with the teams swapped across seats, and only complete pairs count toward the ratings.</p>
+  <div class="facts" id="facts"></div>
+</header>
+
+<section id="standings">
+  <div class="sechead">
+    <div class="eyebrow">Standings</div>
+    <h2>The heuristic bot still beats every model</h2>
+    <p class="muted">Ratings are Bradley–Terry Elo with the heuristic bot fixed at 0, so every model's number is how far it sits below the bot. Bars show the 95% interval from 1,000 bootstrap resamples of whole seeds.</p>
+  </div>
+  <div class="scroll"><table class="standings" id="standingsTable"></table></div>
+  <div class="boundaries" id="boundaries"></div>
+  <div class="notes">
+    <p><b>Tier:</b> a boundary is drawn where the upper group out-rates the lower group in at least 95% of resamples. Order within a tier is not significant.</p>
+    <p><b>Margin / pair:</b> points per duplicate pair relative to the bot. <b>Net / hand:</b> points won minus points conceded per hand. <b>Illegal:</b> share of replies that named no legal action.</p>
+  </div>
+</section>
+
+<section id="h2h">
+  <div class="sechead">
+    <div class="eyebrow">Head to head</div>
+    <h2>Who beats whom</h2>
+    <p class="muted">Share of matches the row model won against the column model. The small line is the duplicate-pair record: pairs won outright, split one match each, and lost outright.</p>
+  </div>
+  <div class="legend"><span>row loses</span><span class="ramp" aria-hidden="true"></span><span>row wins</span></div>
+  <div class="scroll"><table class="h2h" id="h2hTable"></table></div>
+</section>
+
+<section id="style">
+  <div class="sechead">
+    <div class="eyebrow">Play style</div>
+    <h2>How each player bets</h2>
+    <p class="muted">Rates over all 1,620 matches. A raise call is TRUCO, SEIS, NOVE or DOZE when the player had the right to raise. Accept is the share of opponents' raises the player accepted.</p>
+  </div>
+  <div class="scroll"><table class="style" id="styleTable"></table></div>
+  <div class="reads" id="reads"></div>
+</section>
+
+<section id="pipeline">
+  <div class="sechead">
+    <div class="eyebrow">How the evaluation works</div>
+    <h2>From a seed to a rating</h2>
+    <p class="muted">Each step below is one part of the code. The engine is pure Python with no model or network imports, so every match can be replayed byte for byte from its log.</p>
+  </div>
+  <ol class="steps">
+    <li class="step"><div>
+      <h3>Deal</h3>
+      <p>The deck for hand <i>k</i> is shuffled from a hash of the match seed and <i>k</i>, so the cards never depend on how earlier hands went. Each seed is played twice: in <code>seed38_orig</code> model X sits on the even seats, and in <code>seed38_dup</code> the teams swap seats with identical deals. Even seats lead hand 1, and they won 52.2% of these matches. Scoring the pair cancels that edge and most of the luck of the cards.</p>
+      <div class="where">truco.py · runner/config.py match_id</div>
+    </div></li>
+    <li class="step"><div>
+      <h3>Observe</h3>
+      <p>A seat sees only what a player at the table would: its own hand, the vira and manilha rank, cards played so far, the score, the stake, and public table talk. Partners' cards stay hidden except in the mão de onze. Every prompt is checked against the cards the seat cannot see, and a match aborts if one appears.</p>
+      <div class="where">TrucoMatch.observation(seat) · runner/match.py check_isolation</div>
+    </div></li>
+    <li class="step"><div>
+      <h3>Prompt</h3>
+      <p>The system instruction holds the complete rules in 15 sections and the reply format. The decision prompt adds the rendered state and the exact list of legal actions. The model reasons, may add one line of table talk, and ends with a <code>Final Answer:</code> line.</p>
+      <div class="where">runner/prompts.py</div>
+    </div></li>
+    <li class="step"><div>
+      <h3>Parse, re-prompt, fall back</h3>
+      <p>The parser takes the last <code>Final Answer:</code> line and matches it to one legal action, accepting card names in words and common Portuguese calls. An illegal reply gets exactly one re-prompt that quotes it back. A second illegal reply is replaced by a random legal action drawn from a separate seeded stream, so a fallback never changes the cards.</p>
+      <div class="loop">
+        <div class="flow">
+          <span class="chip">reply</span><span class="arrow">→</span>
+          <span class="chip">Final Answer line</span><span class="arrow">→</span>
+          <span class="chip">match to legal list</span><span class="arrow">→</span>
+          <span class="chip ok">legal: apply</span>
+        </div>
+        <div class="flow">
+          <span class="chip bad">illegal</span><span class="arrow">→</span>
+          <span class="chip">one re-prompt</span><span class="arrow">→</span>
+          <span class="chip bad">illegal again</span><span class="arrow">→</span>
+          <span class="chip">random legal action</span>
+        </div>
+      </div>
+      <div class="where">runner/agents.py</div>
+    </div></li>
+    <li class="step"><div>
+      <h3>Apply and log</h3>
+      <p>The engine applies the action and emits events. Each match writes <code>engine_events.jsonl</code> (a pure function of seed and actions, replayed byte for byte), <code>transcript.jsonl</code> with every prompt, reply, token count and cost, and <code>summary.json</code> with the result and per-seat counters.</p>
+      <div class="where">runner/match.py</div>
+    </div></li>
+    <li class="step"><div>
+      <h3>Schedule on Kaggle</h3>
+      <p>A Kaggle Benchmarks task plays every pairing of the six players over a block of seeds, inside a dollar budget that admits each orig+dup pair as a unit. A daily driver runs every 30 minutes: it collects a finished run, merges it into the leaderboard, and pushes the next seeds once the quota refills. When a seed was played twice, the later copy wins, and orphaned halves are left out.</p>
+      <div class="where">kaggle_task/truco_cheap_rr.py · daily.py · runner/tournament.py</div>
+    </div></li>
+    <li class="step"><div>
+      <h3>Rate</h3>
+      <p>Bradley–Terry strengths are fitted to match wins, with half a pseudo-win per side per pairing so no estimate runs to infinity. The heuristic bot anchors the scale at 0 once it has at least 20 complete pairs against every opponent. The bootstrap resamples whole seeds across all pairings, so the orig and dup of a seed always move together.</p>
+      <div class="where">runner/stats.py · runner/tournament.py</div>
+    </div></li>
+  </ol>
+
+  <div class="sechead" style="margin-top:6px">
+    <h3>One real decision</h3>
+    <p class="muted">Hand 1 of <code>seed38_orig</code>, gemini-3.5-flash-lite (Team A) against gpt-5.4-nano (Team B), Kaggle run v11. Seat 3 (gpt-5.4-nano) is last to play in trick 1.</p>
+  </div>
+  <div class="example">
+    <div class="panel">
+      <div class="ph"><span>Prompt seat 3 received</span><span>3,367 tokens with rules</span></div>
+      <pre id="promptPre"></pre>
+    </div>
+    <div class="panel">
+      <div class="ph"><span>Reply from gpt-5.4-nano</span><span>127 tokens · 1.3 s · $0.00033</span></div>
+      <pre id="replyPre"></pre>
+    </div>
+  </div>
+  <div class="verdict">
+    <p><b>Result:</b> <code>PLAY 6♦</code> is legal and applied as given. But seat 2 had already played <b>6♣</b>, the top manilha of the hand, so no card could win this trick. Playing 6♦, the lowest manilha, spent the strongest card in seat 3's hand for nothing. A Q would have lost the trick just the same and kept the manilha for later. Team A took the trick.</p>
+  </div>
+</section>
+
+<section id="caveats">
+  <div class="sechead">
+    <div class="eyebrow">Read with care</div>
+    <h2>What this board can and cannot say</h2>
+  </div>
+  <div class="caveats">
+    <div><h3>Two models are tied</h3><p>gpt-oss-20b ranks above gpt-5.4-nano in 92.7% of resamples, just below the 95% bar, so they share tier 5. Every other adjacent pair is separated (gemini-3.5-flash-lite above gemini-3.1-flash-lite in 95.1% of resamples).</p></div>
+    <div><h3>One code version, partly stamped</h3><p>Runs v6–v18 record one source hash. Runs v1–v5 predate the stamp. Kaggle runs the wheels in a Kaggle dataset, which have not been rebuilt since October's parser fixes. A run on rebuilt wheels starts a new benchmark version and needs its own board.</p></div>
+    <div><h3>Points per hand rewards raising</h3><p>qwen3-next-80b raises the most and scores 1.41 points per hand, more than any other player, but it concedes even more and nets −0.07. Use net points per hand or the pair margin to compare.</p></div>
+    <div><h3>The anchor is a fixed bot</h3><p>The heuristic never folds and raises on fixed card-strength thresholds. It has 25–74 complete pairs against each model (above the 20 the anchor requires).</p></div>
+  </div>
+</section>
+
+<footer>
+  <p id="source"></p>
+  <p>Source: <code>runs/kaggle_cheap_rr_merged_tournament.json</code>, rebuilt on 3 Dec 2026 from every <code>summary.json</code> in runs v1–v18. It matches the published leaderboard file exactly.</p>
+</footer>
+</div>
+
+<script>
+const D = {"matches":1620,"unpaired":11,"superseded":67,"runs":["kaggle_cheap_rr","kaggle_cheap_rr_v2","kaggle_cheap_rr_v3","kaggle_cheap_rr_v4","kaggle_cheap_rr_v5","kaggle_cheap_rr_v6","kaggle_cheap_rr_v7","kaggle_cheap_rr_v8","kaggle_cheap_rr_v9","kaggle_cheap_rr_v10","kaggle_cheap_rr_v11","kaggle_cheap_rr_v12","kaggle_cheap_rr_v13","kaggle_cheap_rr_v14","kaggle_cheap_rr_v15","kaggle_cheap_rr_v16","kaggle_cheap_rr_v17","kaggle_cheap_rr_v18"],"models":[{"model":"heuristic","slug":"","tier":1,"matches":542,"wins":458,"win_rate":0.845,"win_rate_ci":[0.8093,0.8764],"elo":0.0,"elo_ci":[0.0,0.0],"margin":0.0,"margin_ci":[0.0,0.0],"net_hand":0.5752,"illegal":null,"cost_match":null,"fold_rate":0.0,"raise_call_rate":0.1225,"accept_rate":0.3105,"raise_back_rate":0.0627,"mao_forfeit_rate":0.3854,"fallback_rate":null,"talk_rate":0.0,"total_cost":null,"completion_tokens":0.0,"secs_match":0.0},{"model":"gemini-3.5-flash-lite","slug":"gemini-3.5-flash-lite","tier":2,"matches":656,"wins":363,"win_rate":0.5534,"win_rate_ci":[0.5248,0.5821],"elo":-222.0554,"elo_ci":[-271.5997,-178.7306],"margin":-8.1872,"margin_ci":[-9.4717,-6.9924],"net_hand":0.0963,"illegal":0.0,"cost_match":0.0823,"fold_rate":0.0007,"raise_call_rate":0.0593,"accept_rate":0.7463,"raise_back_rate":0.0396,"mao_forfeit_rate":0.0086,"fallback_rate":0.0,"talk_rate":1.0,"total_cost":53.9939,"completion_tokens":9490.2332,"secs_match":61.5844},{"model":"gemini-3.1-flash-lite","slug":"gemini-3.1-flash-lite-preview","tier":3,"matches":658,"wins":340,"win_rate":0.5167,"win_rate_ci":[0.4846,0.5486],"elo":-245.3399,"elo_ci":[-297.641,-198.1883],"margin":-8.98,"margin_ci":[-10.1391,-7.7434],"net_hand":0.0461,"illegal":0.0005,"cost_match":0.066,"fold_rate":0.0029,"raise_call_rate":0.0312,"accept_rate":0.5476,"raise_back_rate":0.0143,"mao_forfeit_rate":0.0294,"fallback_rate":0.0,"talk_rate":0.898,"total_cost":43.451,"completion_tokens":8435.0684,"secs_match":72.5982},{"model":"qwen3-next-80b","slug":"qwen3-next-80b-a3b-instruct","tier":4,"matches":362,"wins":165,"win_rate":0.4558,"win_rate_ci":[0.4137,0.4963],"elo":-310.484,"elo_ci":[-369.5797,-260.8668],"margin":-11.7965,"margin_ci":[-13.6692,-9.9805],"net_hand":-0.0665,"illegal":0.0016,"cost_match":0.0494,"fold_rate":0.0356,"raise_call_rate":0.4693,"accept_rate":0.3768,"raise_back_rate":0.2477,"mao_forfeit_rate":0.1028,"fallback_rate":0.0,"talk_rate":0.9814,"total_cost":17.0302,"completion_tokens":28296.5,"secs_match":1232.3097},{"model":"gpt-oss-20b","slug":"gpt-oss-20b","tier":5,"matches":368,"wins":127,"win_rate":0.3451,"win_rate_ci":[0.3016,0.3901],"elo":-381.2858,"elo_ci":[-441.6144,-322.0163],"margin":-16.6914,"margin_ci":[-18.7608,-14.6045],"net_hand":-0.4744,"illegal":0.0223,"cost_match":0.0334,"fold_rate":0.0558,"raise_call_rate":0.3452,"accept_rate":0.4727,"raise_back_rate":0.1675,"mao_forfeit_rate":0.1379,"fallback_rate":0.0009,"talk_rate":0.4254,"total_cost":11.815,"completion_tokens":125267.0707,"secs_match":565.2515},{"model":"gpt-5.4-nano","slug":"gpt-5.4-nano-2026-03-17","tier":5,"matches":654,"wins":167,"win_rate":0.2554,"win_rate_ci":[0.2246,0.2891],"elo":-413.7747,"elo_ci":[-468.8917,-363.6702],"margin":-16.7867,"margin_ci":[-17.9252,-15.6183],"net_hand":-0.372,"illegal":0.0007,"cost_match":0.0247,"fold_rate":0.0043,"raise_call_rate":0.0115,"accept_rate":0.7535,"raise_back_rate":0.0223,"mao_forfeit_rate":0.0092,"fallback_rate":0.0,"talk_rate":0.5465,"total_cost":16.1257,"completion_tokens":9112.0948,"secs_match":92.7899}],"h2h":{"gemini-3.1-flash-lite":{"gemini-3.5-flash-lite":{"matches":176,"wins":87,"win_rate":0.4943,"pairs":88,"pair_margin_mean":0.4545,"pair_record":{"lost":17,"split":55,"won":16}},"gpt-5.4-nano":{"matches":176,"wins":134,"win_rate":0.7614,"pairs":88,"pair_margin_mean":8.9886,"pair_record":{"lost":5,"split":32,"won":51}},"gpt-oss-20b":{"matches":80,"wins":56,"win_rate":0.7,"pairs":40,"pair_margin_mean":8.725,"pair_record":{"lost":1,"split":22,"won":17}},"heuristic":{"matches":148,"wins":23,"win_rate":0.1554,"pairs":74,"pair_margin_mean":-11.1351,"pair_record":{"lost":52,"split":21,"won":1}},"qwen3-next-80b":{"matches":78,"wins":40,"win_rate":0.5128,"pairs":39,"pair_margin_mean":0.3846,"pair_record":{"lost":6,"split":26,"won":7}}},"gemini-3.5-flash-lite":{"gemini-3.1-flash-lite":{"matches":176,"wins":89,"win_rate":0.5057,"pairs":88,"pair_margin_mean":-0.4545,"pair_record":{"lost":16,"split":55,"won":17}},"gpt-5.4-nano":{"matches":174,"wins":137,"win_rate":0.7874,"pairs":87,"pair_margin_mean":10.0575,"pair_record":{"lost":2,"split":33,"won":52}},"gpt-oss-20b":{"matches":80,"wins":61,"win_rate":0.7625,"pairs":40,"pair_margin_mean":11.5,"pair_record":{"lost":2,"split":15,"won":23}},"heuristic":{"matches":148,"wins":25,"win_rate":0.1689,"pairs":74,"pair_margin_mean":-12.0541,"pair_record":{"lost":49,"split":25,"won":0}},"qwen3-next-80b":{"matches":78,"wins":51,"win_rate":0.6538,"pairs":39,"pair_margin_mean":7.4359,"pair_record":{"lost":2,"split":23,"won":14}}},"gpt-5.4-nano":{"gemini-3.1-flash-lite":{"matches":176,"wins":42,"win_rate":0.2386,"pairs":88,"pair_margin_mean":-8.9886,"pair_record":{"lost":51,"split":32,"won":5}},"gemini-3.5-flash-lite":{"matches":174,"wins":37,"win_rate":0.2126,"pairs":87,"pair_margin_mean":-10.0575,"pair_record":{"lost":52,"split":33,"won":2}},"gpt-oss-20b":{"matches":80,"wins":41,"win_rate":0.5125,"pairs":40,"pair_margin_mean":1.575,"pair_record":{"lost":7,"split":25,"won":8}},"heuristic":{"matches":146,"wins":9,"win_rate":0.0616,"pairs":73,"pair_margin_mean":-16.2055,"pair_record":{"lost":64,"split":9,"won":0}},"qwen3-next-80b":{"matches":78,"wins":38,"win_rate":0.4872,"pairs":39,"pair_margin_mean":-1.8718,"pair_record":{"lost":7,"split":26,"won":6}}},"gpt-oss-20b":{"gemini-3.1-flash-lite":{"matches":80,"wins":24,"win_rate":0.3,"pairs":40,"pair_margin_mean":-8.725,"pair_record":{"lost":17,"split":22,"won":1}},"gemini-3.5-flash-lite":{"matches":80,"wins":19,"win_rate":0.2375,"pairs":40,"pair_margin_mean":-11.5,"pair_record":{"lost":23,"split":15,"won":2}},"gpt-5.4-nano":{"matches":80,"wins":39,"win_rate":0.4875,"pairs":40,"pair_margin_mean":-1.575,"pair_record":{"lost":8,"split":25,"won":7}},"heuristic":{"matches":50,"wins":10,"win_rate":0.2,"pairs":25,"pair_margin_mean":-8.24,"pair_record":{"lost":16,"split":8,"won":1}},"qwen3-next-80b":{"matches":78,"wins":35,"win_rate":0.4487,"pairs":39,"pair_margin_mean":-4.4872,"pair_record":{"lost":12,"split":19,"won":8}}},"heuristic":{"gemini-3.1-flash-lite":{"matches":148,"wins":125,"win_rate":0.8446,"pairs":74,"pair_margin_mean":11.1351,"pair_record":{"lost":1,"split":21,"won":52}},"gemini-3.5-flash-lite":{"matches":148,"wins":123,"win_rate":0.8311,"pairs":74,"pair_margin_mean":12.0541,"pair_record":{"lost":0,"split":25,"won":49}},"gpt-5.4-nano":{"matches":146,"wins":137,"win_rate":0.9384,"pairs":73,"pair_margin_mean":16.2055,"pair_record":{"lost":0,"split":9,"won":64}},"gpt-oss-20b":{"matches":50,"wins":40,"win_rate":0.8,"pairs":25,"pair_margin_mean":8.24,"pair_record":{"lost":1,"split":8,"won":16}},"qwen3-next-80b":{"matches":50,"wins":33,"win_rate":0.66,"pairs":25,"pair_margin_mean":4.12,"pair_record":{"lost":1,"split":15,"won":9}}},"qwen3-next-80b":{"gemini-3.1-flash-lite":{"matches":78,"wins":38,"win_rate":0.4872,"pairs":39,"pair_margin_mean":-0.3846,"pair_record":{"lost":7,"split":26,"won":6}},"gemini-3.5-flash-lite":{"matches":78,"wins":27,"win_rate":0.3462,"pairs":39,"pair_margin_mean":-7.4359,"pair_record":{"lost":14,"split":23,"won":2}},"gpt-5.4-nano":{"matches":78,"wins":40,"win_rate":0.5128,"pairs":39,"pair_margin_mean":1.8718,"pair_record":{"lost":6,"split":26,"won":7}},"gpt-oss-20b":{"matches":78,"wins":43,"win_rate":0.5513,"pairs":39,"pair_margin_mean":4.4872,"pair_record":{"lost":8,"split":19,"won":12}},"heuristic":{"matches":50,"wins":17,"win_rate":0.34,"pairs":25,"pair_margin_mean":-4.12,"pair_record":{"lost":9,"split":15,"won":1}}}},"tier_separation":[{"after":"heuristic","separation":1.0},{"after":"gemini-3.5-flash-lite","separation":0.951},{"after":"gemini-3.1-flash-lite","separation":1.0},{"after":"qwen3-next-80b","separation":0.998},{"after":"gpt-oss-20b","separation":0.927}],"tiers":[["heuristic"],["gemini-3.5-flash-lite"],["gemini-3.1-flash-lite"],["qwen3-next-80b"],["gpt-oss-20b","gpt-5.4-nano"]],"bootstrap":{"bt_failed_resamples":0,"ms_failed_resamples":0,"redraws":0,"resamples":1000,"seed":0,"strata":null,"unit":"seed"},"prior":0.5,"anchor":"heuristic","history":[{"label":"v4","pushed_at":"2026-10-01T22:48:28+00:00","collected_at":"2026-10-02T02:21:42+00:00","matches":101,"seeds_played":[11,12,13,14,15,16]},{"label":"v5","pushed_at":"2026-10-04T07:02:42+00:00","collected_at":"2026-10-04T09:54:56+00:00","matches":117,"seeds_played":[17,18,19,20]},{"label":"v6","pushed_at":"2026-10-05T07:26:01+00:00","collected_at":"2026-10-05T09:58:26+00:00","matches":124,"seeds_played":[21,22,23,24,25]},{"label":"v7","pushed_at":"2026-10-06T07:29:44+00:00","collected_at":"2026-10-06T09:32:04+00:00","matches":124,"seeds_played":[16,20,25,26,27]},{"label":"v8","pushed_at":"2026-10-07T07:33:35+00:00","collected_at":"2026-10-07T08:35:28+00:00","matches":106,"seeds_played":[27,28,29,30]},{"label":"v9","pushed_at":"2026-10-08T07:43:57+00:00","collected_at":"2026-10-08T11:47:05+00:00","matches":122,"seeds_played":[30,31,32,33,34]},{"label":"v10","pushed_at":"2026-10-10T01:42:07+00:00","collected_at":"2026-10-10T04:45:10+00:00","matches":122,"seeds_played":[34,35,36,37,38]},{"label":"v11","pushed_at":"2026-10-11T01:46:13+00:00","collected_at":"2026-10-11T10:18:53+00:00","matches":106,"seeds_played":[38,39,40,41]},{"label":"v12","pushed_at":"2026-10-29T18:40:53+00:00","collected_at":"2026-10-29T19:12:39+00:00","matches":84,"seeds_played":[41,42,43,44,45,46,47]},{"label":"v13","pushed_at":"2026-10-30T18:43:49+00:00","collected_at":"2026-10-30T19:15:50+00:00","matches":84,"seeds_played":[48,49,50,51,52,53,54]},{"label":"v14","pushed_at":"2026-10-31T18:49:32+00:00","collected_at":"2026-10-31T19:21:19+00:00","matches":84,"seeds_played":[55,56,57,58,59,60,61]},{"label":"v15","pushed_at":"2026-11-01T18:52:28+00:00","collected_at":"2026-11-01T19:24:12+00:00","matches":84,"seeds_played":[62,63,64,65,66,67,68]},{"label":"v16","pushed_at":"2026-11-02T18:55:24+00:00","collected_at":"2026-11-02T19:27:00+00:00","matches":84,"seeds_played":[69,70,71,72,73,74,75]},{"label":"v17","pushed_at":"2026-11-03T19:28:11+00:00","collected_at":"2026-11-03T19:59:42+00:00","matches":84,"seeds_played":[76,77,78,79,80,81,82]},{"label":"v18","pushed_at":"2026-12-03T22:03:02+00:00","collected_at":"2026-12-03T22:50:23+00:00","matches":81,"seeds_played":[83,84,85,86,87,88,89]}],"next_seed":90,"total_cost":142.4158};
+const PROMPT = "=== Truco match state ===\nScore: Team A 0 – Team B 0 (first to 12 wins).\nHand #1. Dealer: seat 3. Mão (leads trick 1): seat 0.\nYou are seat 3 (Team B). Partner: seat 1. Opponents: seats 0, 2.\nHand type: normal.\nVira: 5♠. Manilha rank: 6. Strength order this hand: 6 manilhas (suit order ♣ > ♥ > ♠ > ♦) > 3 > 2 > A > K > J > Q > 7 > 5 > 4.\nYour hand: Q♠, 6♦, Q♥.\nStake: 1. No pending call. Right to raise: Team A, Team B.\nTricks this hand:\n  Trick 1 (in progress, leader seat 0): seat 0 K♣, seat 1 6♠, seat 2 6♣\nPrevious hands: none.\nTable talk (public, unverified):\n  [hand #1, trick 1] seat 0: \"Let's start strong!\"\n  [hand #1, trick 1] seat 2: \"Let's take this one!\"\nSeat to act: 3.\n\nIt is your turn, seat 3 (Team B). You may play a card, call TRUCO (raise the stake to 3), or fold.\nThe legal actions are exactly:\n- PLAY Q♠\n- PLAY 6♦\n- PLAY Q♥\n- TRUCO\n- FOLD\n\nReason step by step, then end your reply with:\nTalk: <optional message to the table, at most 200 characters, or omit this line>\nFinal Answer: <one action copied exactly from the legal action list>";
+const REPLY = "Reason: The manilha rank is 6, and your hand contains 6♦ (a manilha). Since you’re in a trick where opponents have already played K♣ and your partner played 6♠, the safest way to ensure you win the trick is to play your manilha 6♦ (which will beat non-manilhas, and ties within 6 depends on suit order). Q cards are ordinary and likely won’t improve your team’s outcome as much as securing the trick with 6♦.\n\nTalk: I got it—let’s lock this trick.\nFinal Answer: PLAY 6♦";
+
+const fmtPct = (v, d = 1) => v == null ? "n/a" : (v * 100).toFixed(d) + "%";
+const fmtSigned = (v, d = 0) => v == null ? "n/a" : (v > 0 ? "+" : v < 0 ? "−" : "±") + Math.abs(v).toFixed(d);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const ANCHOR = D.anchor;
+
+// Header facts
+const pairs = D.matches / 2;
+const lastRun = D.history[D.history.length - 1];
+const last = new Date(lastRun.collected_at);
+const facts = [
+  [D.matches.toLocaleString("en-US"), "matches"],
+  [pairs.toLocaleString("en-US"), "duplicate pairs"],
+  ["$" + D.total_cost.toFixed(2), "spent on model calls"],
+  [D.runs.length, "Kaggle runs merged"],
+  [last.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }), "last run collected"],
+];
+document.getElementById("facts").innerHTML = facts.map(([b, s]) => `<div class="fact"><b>${b}</b><span>${s}</span></div>`).join("");
+
+// Standings
+const LO = -480, HI = 40, W = 220, H = 26, PAD = 8;
+const x = v => PAD + (v - LO) / (HI - LO) * (W - 2 * PAD);
+const ticks = [-400, -300, -200, -100, 0];
+function eloSvg(m) {
+  const grid = ticks.map(t => `<line x1="${x(t)}" x2="${x(t)}" y1="2" y2="${H - 2}" stroke="var(--line)" stroke-width="1"/>`).join("");
+  if (m.model === ANCHOR) {
+    const cx = x(0), cy = H / 2;
+    return `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Anchor at 0">${grid}<path d="M${cx} ${cy - 6} L${cx + 6} ${cy} L${cx} ${cy + 6} L${cx - 6} ${cy} Z" fill="var(--ouro)"/></svg>`;
+  }
+  const [lo, hi] = m.elo_ci;
+  return `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Elo ${Math.round(m.elo)}, 95% interval ${Math.round(lo)} to ${Math.round(hi)}">${grid}
+    <line x1="${x(lo)}" x2="${x(hi)}" y1="${H / 2}" y2="${H / 2}" stroke="var(--felt)" stroke-width="3" stroke-linecap="round" opacity="0.45"/>
+    <circle cx="${x(m.elo)}" cy="${H / 2}" r="5" fill="var(--felt)"/></svg>`;
+}
+const axis = `<svg width="${W}" height="18" viewBox="0 0 ${W} 18" aria-hidden="true">${ticks.map(t => `<text x="${x(t)}" y="12" text-anchor="middle" font-size="9.5" fill="var(--muted)">${t === 0 ? "0" : "−" + Math.abs(t)}</text>`).join("")}</svg>`;
+
+let prevTier = null;
+const rows = D.models.map(m => {
+  const brk = prevTier !== null && m.tier !== prevTier ? " tierbreak" : "";
+  prevTier = m.tier;
+  const isA = m.model === ANCHOR;
+  const sign = v => v > 0 ? "pos" : v < 0 ? "neg" : "";
+  return `<tr class="${brk.trim()}">
+    <td><span class="tierpill ${m.tier === 1 ? "t1" : ""}">${m.tier}</span></td>
+    <td><span class="model">${esc(m.model)}</span>${isA ? '<span class="tag">anchor</span>' : ""}<span class="slug">${isA ? "rule-based bot" : esc(m.slug)}</span></td>
+    <td class="r num">${isA ? "0" : fmtSigned(m.elo)}<span class="ci">${isA ? "fixed" : `[${fmtSigned(m.elo_ci[0])}, ${fmtSigned(m.elo_ci[1])}]`}</span></td>
+    <td>${eloSvg(m)}</td>
+    <td class="r num">${m.win_rate.toFixed(3)}<span class="ci">${m.wins} of ${m.matches} · [${m.win_rate_ci[0].toFixed(2)}, ${m.win_rate_ci[1].toFixed(2)}]</span></td>
+    <td class="r num ${isA ? "" : sign(m.margin)}">${isA ? "0" : fmtSigned(m.margin, 1)}</td>
+    <td class="r num ${sign(m.net_hand)}">${fmtSigned(m.net_hand, 2)}</td>
+    <td class="r num ${m.illegal > 0.01 ? "neg" : ""}">${isA ? "n/a" : fmtPct(m.illegal, 2)}</td>
+    <td class="r num">${m.cost_match == null ? "n/a" : "$" + m.cost_match.toFixed(3)}</td>
+  </tr>`;
+}).join("");
+document.getElementById("standingsTable").innerHTML = `<thead><tr>
+  <th>Tier</th><th>Player</th><th class="r">BT Elo</th><th>${axis}</th><th class="r">Win rate</th>
+  <th class="r">Margin / pair</th><th class="r">Net / hand</th><th class="r">Illegal</th><th class="r">Cost / match</th>
+</tr></thead><tbody>${rows}</tbody>`;
+
+const order = D.models.map(m => m.model);
+document.getElementById("boundaries").innerHTML = D.tier_separation.map((b, i) => {
+  const next = order[i + 1];
+  const ok = b.separation >= 0.95;
+  return `<div class="boundary ${ok ? "" : "weak"}">${esc(b.after)} above ${esc(next)}: <b>${(b.separation * 100).toFixed(1)}%</b>${ok ? "" : " · not separated"}</div>`;
+}).join("");
+
+// Head to head
+const h2hHead = `<thead><tr><th></th>${order.map(m => `<th>${esc(m)}</th>`).join("")}</tr></thead>`;
+const h2hBody = order.map(a => `<tr><th class="rowh" scope="row">${esc(a)}</th>${order.map(b => {
+  if (a === b) return `<td class="self">·</td>`;
+  const c = D.h2h[a][b];
+  const v = c.win_rate;
+  const amt = Math.round(Math.min(1, Math.abs(v - 0.5) * 2) * 70);
+  const hue = v >= 0.5 ? "var(--felt)" : "var(--copas)";
+  const r = c.pair_record;
+  return `<td style="background: color-mix(in oklab, ${hue} ${amt}%, var(--surface))" title="${esc(a)} won ${c.wins} of ${c.matches} matches against ${esc(b)}; pairs ${r.won} won, ${r.split} split, ${r.lost} lost; mean pair margin ${c.pair_margin_mean.toFixed(1)}">
+    <span class="wr">${v.toFixed(2)}</span><span class="rec">${r.won}–${r.split}–${r.lost}</span></td>`;
+}).join("")}</tr>`).join("");
+document.getElementById("h2hTable").innerHTML = h2hHead + `<tbody>${h2hBody}</tbody>`;
+
+// Play style
+const bar = (v, max, red) => v == null ? '<span class="muted">n/a</span>' :
+  `<div class="bar ${red ? "red" : ""}"><span class="num">${fmtPct(v, 1)}</span><span class="track"><i style="width:${Math.max(1, v / max * 100).toFixed(1)}%"></i></span></div>`;
+const max = k => Math.max(...D.models.map(m => m[k] || 0));
+const styleRows = D.models.map(m => `<tr>
+  <td><span class="model">${esc(m.model)}</span></td>
+  <td>${bar(m.raise_call_rate, max("raise_call_rate"))}</td>
+  <td>${bar(m.accept_rate, 1)}</td>
+  <td>${bar(m.fold_rate, max("fold_rate"), true)}</td>
+  <td>${bar(m.mao_forfeit_rate, max("mao_forfeit_rate"), true)}</td>
+  <td>${bar(m.model === ANCHOR ? null : m.talk_rate, 1)}</td>
+  <td class="r num">${m.model === ANCHOR ? "n/a" : Math.round(m.completion_tokens).toLocaleString("en-US")}</td>
+  <td class="r num">${m.total_cost == null ? "n/a" : "$" + m.total_cost.toFixed(2)}</td>
+</tr>`).join("");
+document.getElementById("styleTable").innerHTML = `<thead><tr>
+  <th>Player</th><th>Raise calls</th><th>Accepts a raise</th><th>Folds</th><th>Mão de onze forfeits</th><th>Talks</th>
+  <th class="r">Output tokens / match</th><th class="r">Total spent</th></tr></thead><tbody>${styleRows}</tbody>`;
+
+const by = Object.fromEntries(D.models.map(m => [m.model, m]));
+const q = by["qwen3-next-80b"], oss = by["gpt-oss-20b"], nano = by["gpt-5.4-nano"], g35 = by["gemini-3.5-flash-lite"];
+document.getElementById("reads").innerHTML = [
+  `<p><b>qwen3-next-80b bluffs the most.</b> It calls a raise at ${fmtPct(q.raise_call_rate, 0)} of its chances, about four times the bot's rate, yet nets ${fmtSigned(q.net_hand, 2)} points per hand.</p>`,
+  `<p><b>gpt-oss-20b thinks longest and errs most.</b> It writes about ${Math.round(oss.completion_tokens / 1000)}k output tokens per match, and ${fmtPct(oss.illegal, 1)} of its replies named no legal action.</p>`,
+  `<p><b>gpt-5.4-nano almost never raises.</b> It calls at ${fmtPct(nano.raise_call_rate, 1)} of its chances and accepts ${fmtPct(nano.accept_rate, 0)} of raises against it, which opponents can exploit.</p>`,
+  `<p><b>The top model is also the priciest.</b> gemini-3.5-flash-lite cost $${g35.cost_match.toFixed(3)} per match, three times gpt-5.4-nano, and wins ${fmtPct(g35.win_rate, 0)} of matches.</p>`,
+].join("");
+
+// Worked example
+function markPrompt(t) {
+  let h = esc(t);
+  h = h.replace(/(Your hand: [^\n]+)/, '<span class="hl">$1</span>');
+  h = h.replace(/(seat 2 6♣)/, '<span class="hl">$1</span>');
+  h = h.replace(/([♥♦])/g, '<span class="r">$1</span>');
+  return h;
+}
+document.getElementById("promptPre").innerHTML = markPrompt(PROMPT);
+document.getElementById("replyPre").innerHTML = esc(REPLY).replace(/(Final Answer: [^\n]+)/, '<span class="hl">$1</span>').replace(/([♥♦])/g, '<span class="r">$1</span>');
+
+document.getElementById("source").textContent =
+  `${D.matches.toLocaleString("en-US")} matches in complete orig+dup pairs. ${D.unpaired} unpaired matches were excluded, and ${D.superseded} were superseded by a later run's copy. Runs: ${D.runs.join(", ")}.`;
+</script>
+
+</body>
+</html>

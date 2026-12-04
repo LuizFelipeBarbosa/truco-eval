@@ -1,34 +1,202 @@
-# Truco LLM benchmark
+# Truco Eval
 
-Reproducible LLM-vs-LLM matches of **Truco Paulista** (4-player, 40-card deck,
-first to 12), built from three fixed pieces:
+Reproducible LLM-vs-LLM benchmark for **Truco Paulista** (4-player partnership
+trick-taking, 40-card deck, first to 12 points) — a game of hidden information,
+escalating stakes (`TRUCO` → `SEIS` → `NOVE` → `DOZE`), bluffing, table talk,
+and special 11-point endgame rules (*mão de onze* and *mão de ferro*).
 
-| Piece | Where | What |
+## How it works
+
+1. **Deterministic pure-Python engine (`truco.py`).** The deal of hand *k* depends
+   only on `(seed, k)`. Every match writes `engine_events.jsonl`, which
+   `runner.cli replay` re-drives and verifies byte for byte.
+2. **Duplicate pairs eliminate seat bias and deal luck.** Every seed is played
+   twice: `seed{N}_orig` and `seed{N}_dup` deal the exact same cards with the
+   two teams swapped across seats. Even seats lead hand 1 (winning ~52–56% of
+   matches), so only complete `orig + dup` pairs are seat-fair.
+3. **Strict information isolation.** Each seat sees only
+   `TrucoMatch.observation(seat)` and its legal action list — never hidden
+   hands. Every prompt is checked against hidden cards (`check_isolation`), and
+   any leak aborts the match before it can be logged.
+4. **Stateless single-turn prompts & fixed illegal-action policy.** Prompts
+   carry the full public history of the hand, table talk, and past hand results,
+   so no chat history accumulates. An illegal reply gets exactly one re-prompt
+   quoting its previous reply; a second illegal reply falls back to a uniformly
+   random legal action drawn from a separate seed-derived stream (so fallbacks
+   never alter future deals).
+5. **Schedule-adjusted ratings.** Tournaments fit Bradley–Terry Elo ratings
+   (anchored at `0` on the deterministic `heuristic` bot once it has ≥20
+   complete pairs against every opponent), least-squares margin strength per
+   duplicate pair, 95% confidence intervals from 1,000 whole-seed bootstrap
+   resamples, and statistically separated tiers (≥95% separation across
+   resamples).
+
+## Architecture
+
+Dependencies only point downward:
+
+| Layer | Files | Purpose |
 |---|---|---|
-| Game engine | `truco/` | Standalone deterministic Python engine with an OpenSpiel-flavored interface. No LLM or harness imports. |
-| Model layer | `openrouter_model.py`, `kbench_model.py`, `model_common.py` | `OpenRouterModel` (and `KbenchModel` for the Kaggle Model Proxy), `game_arena.harness.model_generation.MultimodalModel`s following the harness's `TogetherAIModel` pattern; `model_common` holds their shared token default, retry codes and cost/provider readers. |
-| Orchestrator | `runner/` | Per-seat prompts with strict information isolation, a custom sampler implementing the illegal-action policy, JSONL logging, aggregate stats, ratings, round-robin tournaments, CLI. |
-| Kaggle task | `kaggle_task/` | A Kaggle Benchmarks task that runs the same round-robin on Kaggle's Model Proxy, and the daily driver that launches it and merges the results. See [Kaggle Benchmarks](#kaggle-benchmarks). |
+| Game engine | `truco.py` | Standalone deterministic Truco Paulista engine (cards, manilhas, tricks, hands, `TrucoMatch`) with an OpenSpiel-flavored interface. Stdlib only — no LLM or harness imports. |
+| Model layers | `models.py` | Shared policy (`DEFAULT_MAX_TOKENS = 16384`, non-retryable 4xx, thought splitting, cost/provider readers) plus provider adapters: `OpenRouterModel`, `DirectChatModel` (OpenAI, DeepSeek, Kimi), `KbenchModel`, `AnthropicModel`, and `DecisionModel`. |
+| Orchestrator | `runner/` | `config.py` (configs & version stamping), `prompts.py` (rules, rendering, LLM & decision prompts), `agents.py` (parsers, sampler, bots, agents), `match.py` (match loop, logging, isolation, replay), `stats.py` (aggregates & Bradley–Terry ratings), `tournament.py` (round-robins & Kaggle budget/preflight), `cli.py`. |
+| Kaggle tasks & ops | `kaggle_task/` | Kaggle Benchmarks task template (`truco_cheap_rr.py`) and automated daily driver (`daily.py`) that collects completed runs, merges leaderboards, and schedules the next seeds. |
 
-`AMBIGUITIES.md` lists every rule edge case that the rules document leaves open,
-with the resolution the engine implements.
+Rule edge cases and architectural invariants are pinned by executable tests in
+`tests/test_truco.py` and `tests/test_repo_conventions.py`.
 
-## Write-ups
+---
 
-Two companion pages explain the benchmark and analyse its results. Both are
-hosted on claude.ai and open only for people they have been shared with.
+## Benchmark results
 
-| Page | What it covers |
+Four separate benchmark studies have been run to date. Because each uses its
+own roster, provider, or prompt track (chat LLMs vs. decision models), their
+results are reported separately and are not merged into a single Elo scale.
+
+### 1. Kaggle cheap-model round-robin (1,620 matches, Dec 2026)
+
+Five low-cost models on Kaggle's Model Proxy plus the deterministic `heuristic`
+baseline, merged across 18 runs (`v1`–`v18`, 810 complete duplicate pairs; 11
+unpaired matches excluded, 67 superseded by later re-runs; `$142.42` total
+proxy spend). Interactive view: [`docs/truco-eval-leaderboard.html`](docs/truco-eval-leaderboard.html).
+
+#### Standings
+
+| Tier | Model | Matches | Wins | Win rate (95% CI) | BT Elo (95% CI) | Margin/pair | Net/hand | Illegal | $/match |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | `heuristic` *(anchor)* | 542 | 458 | 0.845 [0.81, 0.88] | **+0** [+0, +0] | +0.0 | +0.575 | n/a | n/a |
+| 2 | `gemini-3.5-flash-lite` | 656 | 363 | 0.553 [0.52, 0.58] | **−222** [−272, −179] | −8.2 | +0.096 | 0.00% | $0.082 |
+| 3 | `gemini-3.1-flash-lite` | 658 | 340 | 0.517 [0.48, 0.55] | **−245** [−298, −198] | −9.0 | +0.046 | 0.05% | $0.066 |
+| 4 | `qwen3-next-80b` | 362 | 165 | 0.456 [0.41, 0.50] | **−310** [−370, −261] | −11.8 | −0.066 | 0.16% | $0.049 |
+| 5 | `gpt-oss-20b` | 368 | 127 | 0.345 [0.30, 0.39] | **−381** [−442, −322] | −16.7 | −0.474 | 2.23% | $0.033 |
+| 5 | `gpt-5.4-nano` | 654 | 167 | 0.255 [0.22, 0.29] | **−414** [−469, −364] | −16.8 | −0.372 | 0.07% | $0.025 |
+
+*Ratings: Bradley–Terry Elo anchored at `heuristic = 0` (+0.5 pseudo-wins per side per pairing); 95% CIs from 1,000 whole-seed bootstrap resamples. Tiers require ≥95% bootstrap separation (`gemini-3.5-flash-lite` separates above `gemini-3.1-flash-lite` in 95.1% of resamples; `gpt-oss-20b` and `gpt-5.4-nano` share tier 5 at 92.7% separation).*
+
+#### Head-to-head win rate (row beats column, matches in parentheses)
+
+| | `heuristic` | `gemini-3.5-flash-lite` | `gemini-3.1-flash-lite` | `qwen3-next-80b` | `gpt-oss-20b` | `gpt-5.4-nano` |
+|---|---:|---:|---:|---:|---:|---:|
+| **`heuristic`** | — | 0.83 (148) | 0.84 (148) | 0.66 (50) | 0.80 (50) | 0.94 (146) |
+| **`gemini-3.5-flash-lite`** | 0.17 (148) | — | 0.51 (176) | 0.65 (78) | 0.76 (80) | 0.79 (174) |
+| **`gemini-3.1-flash-lite`** | 0.16 (148) | 0.49 (176) | — | 0.51 (78) | 0.70 (80) | 0.76 (176) |
+| **`qwen3-next-80b`** | 0.34 (50) | 0.35 (78) | 0.49 (78) | — | 0.55 (78) | 0.51 (78) |
+| **`gpt-oss-20b`** | 0.20 (50) | 0.24 (80) | 0.30 (80) | 0.45 (78) | — | 0.49 (80) |
+| **`gpt-5.4-nano`** | 0.06 (146) | 0.21 (174) | 0.24 (176) | 0.49 (78) | 0.51 (80) | — |
+
+#### Key findings
+
+* **The deterministic heuristic still beats every cheap LLM by >220 Elo**, winning 84.5% of its matches overall (and 66%–94% against individual models).
+* **Five separated tiers:** `gemini-3.5-flash-lite` (Tier 2) now cleanly separates above `gemini-3.1-flash-lite` (Tier 3) in 95.1% of bootstrap resamples; only `gpt-oss-20b` and `gpt-5.4-nano` remain tied in Tier 5.
+* **Raising aggressively does not automatically pay off:** `qwen3-next-80b` calls a raise on 46.9% of legal opportunities (nearly 4× the heuristic's 12.3%) and scores the highest gross points per hand (1.41), but gives back even more and nets −0.07 points/hand.
+* **Passivity is equally exploitable:** `gpt-5.4-nano` calls a raise on only 1.2% of chances while accepting 75.4% of opponent raises, finishing last at −414 Elo.
+* **Long reasoning traces hurt reliability:** `gpt-oss-20b` averages ~125k output tokens per match (vs. ~8–9k for the Gemini Flash Lite models) and produces 2.23% illegal responses (over 10× higher than any other model in the pool).
+
+---
+
+### 2. OpenRouter 200-match head-to-head: `deepseek-v4.1-flash` vs. `glm-5.3-flash` (Sep 2026)
+
+200 matches (100 complete duplicate pairs) on OpenRouter with pinned providers
+(`Novita` for DeepSeek, `SiliconFlow` for GLM). Interactive explainer and
+hand-by-hand walkthrough: [`docs/inside-truco-eval.html`](docs/inside-truco-eval.html).
+
+| Model | Wins | Win rate (95% CI) | Pair record (W–S–L) | Net/hand | Illegal | Fallback | Raise call | Accept / Decline | Output tok/match | $/match | Total cost |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `deepseek-v4.1-flash` | 103 / 200 | 0.515 [0.46, 0.57] | 19–65–16 | +0.022 | 20.8% | 4.4% | 18.9% | 27.2% / 60.4% | 355.6k | $0.420 | $83.95 |
+| `glm-5.3-flash` | 97 / 200 | 0.485 [0.43, 0.54] | 16–65–19 | −0.022 | 12.0% | 1.9% | 17.5% | 42.9% / 42.2% | 262.7k | $0.142 | $28.49 |
+
+* **Statistically dead-even strength, 3× cost gap:** 65 of 100 duplicate pairs split 1–1, leaving the two models statistically tied (BT Elo difference +10, 95% CI spanning zero), while `glm-5.3-flash` cost roughly one-third as much per match (`$0.142` vs. `$0.420`).
+* **Reasoning-overflow failures:** Both models spent >96% of completion tokens on internal reasoning (350k and 254k reasoning tokens/match), frequently hitting the `max_tokens` ceiling before emitting `Final Answer:` — driving 20.8% and 12.0% illegal-action rates.
+* **Contrasting risk appetites:** Faced with a raise, `deepseek-v4.1-flash` declined 60.4% of the time (accepting 27.2%), while `glm-5.3-flash` accepted 42.9% and declined 42.2%.
+
+---
+
+### 3. Decision models vs. heuristic & Claude 5.5 pilot (Oct 2026)
+
+#### Decision-model track: 10 models vs. `heuristic` (200 matches)
+
+Each decision model played 20 matches (10 complete duplicate pairs) against the
+`heuristic` baseline via OpenRouter's Decisions API (`runner/prompts.py`).
+Because decision models return a probability distribution directly over the
+legal options rather than free-form text, every model achieved **0.0% illegal
+actions** at sub-cent cost per match.
+
+| Decision model | Wins vs. heuristic | Win rate | Pair record (W–S–L) | Margin/pair | Net/hand | Illegal | Raise call | Accept | $/match |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `pplx-decider-flash-v1.2` | 7 / 20 | 0.35 | 1–5–4 | −3.0 | −0.14 | 0.0% | 38% | 32% | $0.0012 |
+| `microsoft-decision-1` | 7 / 20 | 0.35 | 1–5–4 | −5.8 | −0.42 | 0.0% | 46% | 84% | $0.0040 |
+| `pplx-decider-v1.2` | 6 / 20 | 0.30 | 1–4–5 | −7.9 | −0.34 | 0.0% | 19% | 54% | $0.0029 |
+| `jev-1.14` | 5 / 20 | 0.25 | 0–5–5 | −5.5 | −0.32 | 0.0% | 20% | 80% | $0.0058 |
+| `clef-flash` | 4 / 20 | 0.20 | 0–4–6 | −10.7 | −0.79 | 0.0% | 49% | 49% | $0.0024 |
+| `d1` | 1 / 20 | 0.05 | 0–1–9 | −17.0 | −0.84 | 0.0% | 0% | 78% | $0.0033 |
+| `mercury-decide` | 1 / 20 | 0.05 | 0–1–9 | −23.5 | −0.94 | 0.0% | 3% | 16% | $0.0021 |
+| `gpt-6-luna-decisions` | 0 / 20 | 0.00 | 0–0–10 | −17.2 | −0.82 | 0.0% | 1% | 76% | $0.0174 |
+| `clef` | 0 / 20 | 0.00 | 0–0–10 | −23.1 | −0.85 | 0.0% | 1% | 7% | $0.0120 |
+| `solar-decide` | 0 / 20 | 0.00 | 0–0–10 | −19.0 | −1.42 | 0.0% | 78% | 74% | $0.0033 |
+
+The top decision models (`pplx-decider-flash-v1.2` and `microsoft-decision-1`)
+matched `qwen3-next-80b`'s 34% win rate against the heuristic from the Kaggle
+study while costing roughly **$0.001–$0.004 per match** (10–40× cheaper than
+the cheapest chat LLMs).
+
+#### Claude 5.5 + top decision models + heuristic mini round-robin *(pilot, 42 matches)*
+
+A small 7-player round-robin (1 duplicate pair / 2 matches per pairing, 12
+matches per player) comparing Claude 5.5 via the Anthropic API against the top
+three decision models and `heuristic`. *Sample sizes are small (1 pair per
+pairing); treat these numbers as directional pilot data rather than final
+ratings.*
+
+| Player | Track | Wins | Win rate | Net/hand | Illegal | $/match |
+|---|---|---:|---:|---:|---:|---:|
+| `claude-sonnet-5.5` | Anthropic LLM | 11 / 12 | 0.917 | +0.67 | 0.0% | $0.4625 |
+| `heuristic` | Rule-based bot | 10 / 12 | 0.833 | +0.37 | n/a | n/a |
+| `claude-haiku-5.5` | Anthropic LLM | 7 / 12 | 0.583 | +0.35 | 0.0% | $0.0350 |
+| `claude-opus-5.5` | Anthropic LLM | 6 / 12 | 0.500 | −0.04 | 0.0% | $0.8462 |
+| `microsoft-decision-1` | Decision model | 4 / 12 | 0.333 | −0.37 | 0.0% | $0.0042 |
+| `pplx-decider-flash-v1.2` | Decision model | 2 / 12 | 0.167 | −0.86 | 0.0% | $0.0011 |
+| `jev-1.14` | Decision model | 2 / 12 | 0.167 | −0.66 | 0.0% | $0.0055 |
+
+In this pilot, `claude-sonnet-5.5` was the only LLM to split its pair with
+`heuristic` (1–1) while sweeping every other opponent (10–0), and all three
+Claude 5.5 models finished with 0.0% illegal replies and beat the decision
+models head-to-head overall (`17–1` combined).
+
+---
+
+### 4. Direct-API fast/cheap round-robin *(partial run, 31 matches, Dec 2026)*
+
+Direct platform-key round-robin (`runs/direct_fast_rr/`) comparing
+`anthropic:claude-haiku-5-5`, `openai:gpt-5-mini`, `deepseek:deepseek-chat`
+(`max_tokens: 8192`), `kimi:kimi-k2.6`, and `heuristic` (target: 5 duplicate
+pairs per pairing; paused at 31 completed matches / 15 complete duplicate pairs
++ 1 unpaired match). *Sample sizes are small and `kimi-k2.6` completed 0
+matches before pause — treat as interim results.*
+
+| Tier | Model | Provider | Matches | Wins | Win rate (95% CI) | BT Elo *(zero-centred)* | Margin/pair | Net/hand | Illegal |
+|---:|---|---|---:|---:|---:|---:|---:|---:|---:|
+| 1 | `heuristic` | Rule-based bot | 15 | 13 | 0.867 [0.67, 1.00] | **+188** [+77, +346] | +9.2 | +0.497 | n/a |
+| 2 | `claude-haiku-5.5` | Anthropic | 18 | 8 | 0.444 [0.39, 0.50] | **−31** [−72, +0] | −1.5 | −0.073 | 0.00% |
+| 2 | `gpt-5-mini` | OpenAI | 14 | 5 | 0.357 [0.33, 0.40] | **−75** [−114, −62] | −3.2 | −0.148 | 0.00% |
+| 2 | `deepseek-chat` | DeepSeek | 15 | 5 | 0.333 [0.17, 0.50] | **−82** [−214, +0] | −4.5 | −0.204 | 0.20% |
+| n/a | `kimi-k2.6` | Moonshot | 0 | 0 | n/a | n/a | n/a | n/a | n/a |
+
+* **Head-to-head so far:** `heuristic` went `5–1` vs. `claude-haiku-5.5`, `4–1` vs. `deepseek-chat`, and `4–0` vs. `gpt-5-mini`; among the LLMs, `claude-haiku-5.5` led `deepseek-chat` `4–2` and split `3–3` with `gpt-5-mini`, while `gpt-5-mini` and `deepseek-chat` split `2–2`.
+* **Latency & thinking behavior:** `deepseek-chat` (~2.6s/turn, ~330 output tok) and `claude-haiku-5.5` (~6s/turn, ~1.2k output tok, `$0.049`/match) were fast; `gpt-5-mini` averaged ~30s/turn (~1.8k tok at default `medium` reasoning); `kimi-k2.6` ran in thinking mode by default, spending ~5k–8k reasoning tokens and ~100–200s per turn (pass `"thinking": {"type": "disabled"}` or a `-highspeed` model for fast runs).
+
+---
+
+### Interactive visual snapshots
+
+Self-contained HTML files in `docs/` embed their data directly and open in any
+browser without a server:
+
+| File | Contents |
 |---|---|
-| [Inside Truco Eval](https://claude.ai/artifact/PpCSejFFUEf8iPG1UJegRL) | Interactive, diagram-led explainer: the game, a step-through of one full hand (`seed0_orig`), the harness, and results of the 200-match run. Each figure can be copied as SVG. |
-| [Truco Eval Overview](https://claude.ai/artifact/T6VKyMp9hG5PUEn6LRRerf) | A doc with four tabs. **Overview**: project structure and how a run works. **Interview deep dive**: architecture, design trade-offs, limitations, rehearsal questions. **Potential vs efficiency**: quiz-style intelligence versus in-game efficiency, read through the 200-match `deepseek-v4.1-flash` vs `glm-5.3-flash` run (risk profiles, bluffing, reasoning-overflow failures, cost per win). **Play by play**: full replays of the demo matches. |
+| [`docs/truco-eval-leaderboard.html`](docs/truco-eval-leaderboard.html) | Interactive Kaggle round-robin leaderboard (`v1`–`v18`, 1,620 matches): Elo intervals, 5 tier boundaries, head-to-head matrix, play-style bars, pipeline diagram, and an annotated real prompt/reply example. |
+| [`docs/inside-truco-eval.html`](docs/inside-truco-eval.html) | Diagram-led explainer of Truco Paulista, a step-through of one full hand (`seed0_orig`), the harness architecture, and an analysis of the 200-match `deepseek-v4.1-flash` vs. `glm-5.3-flash` study. |
 
-A snapshot of Inside Truco Eval is kept in `docs/inside-truco-eval.html`. It is
-one self-contained file with its data embedded, so it opens in any browser.
-The hosted page is the live version; refresh the snapshot after editing it.
-
-The 200-match analysis is computed from the transcripts in
-`runs/flash200_full/` (git-ignored, not in this repository).
+---
 
 ## Setup
 
@@ -36,33 +204,61 @@ The project is managed with [uv](https://docs.astral.sh/uv/). Python 3.11+ is
 required by the Game Arena harness; `.python-version` pins 3.12.
 
 ```bash
-uv sync                      # creates .venv, installs the harness (pinned git commit) and dev tools
-export OPENROUTER_API_KEY=sk-or-...
+uv sync                               # creates .venv, installs harness (pinned commit) and dev tools
+export OPENROUTER_API_KEY=sk-or-...   # OpenRouter chat & decision models
+export ANTHROPIC_API_KEY=sk-ant-...   # direct Anthropic API (anthropic:<model>)
+export OPENAI_API_KEY=sk-...          # direct OpenAI API (openai:<model>)
+export DEEPSEEK_API_KEY=sk-...        # direct DeepSeek API (deepseek:<model>)
+export MOONSHOT_API_KEY=sk-...        # direct Kimi/Moonshot API (kimi:<model>; KIMI_API_KEY also accepted)
 ```
 
 Game Arena is declared in `pyproject.toml` as a git dependency pinned to a
-commit (`[tool.uv.sources]`), so `uv.lock` makes the harness version
+specific commit (`[tool.uv.sources]`), so `uv.lock` makes the harness version
 reproducible. It is used as a dependency only (samplers, parsers, model
 interface, retry decorator, prompt-generation conventions); it is not forked
-and Truco is not registered as an OpenSpiel game. To read or step through the
-harness source, `git clone https://github.com/google-deepmind/game_arena
-vendor/game_arena` (the directory is git-ignored); to use that clone instead of
-the pinned commit, change the source to
-`game_arena = { path = "vendor/game_arena", editable = true }` and re-run
-`uv sync`.
+and Truco is not registered as an OpenSpiel game. To inspect or step through
+the harness source locally:
 
-Run the tests (about 15 seconds, including the 10,000-match property test):
+```bash
+git clone https://github.com/google-deepmind/game_arena vendor/game_arena
+```
+
+(`vendor/` is git-ignored; to develop against that local clone, switch the
+source in `pyproject.toml` to `game_arena = { path = "vendor/game_arena", editable = true }`
+and re-run `uv sync`.)
+
+Run the test suite (~15 seconds, no network required, includes a 10,000-match
+determinism and isolation property test) and linter:
 
 ```bash
 uv run pytest
+uv run ruff check .
 ```
 
-Without uv: create a 3.11+ virtualenv, `pip install "game_arena @ git+https://github.com/google-deepmind/game_arena" absl-py requests tenacity pytest`, and use `python` in place of `uv run python` below.
+Without uv: create a Python 3.11+ virtualenv, install
+`pip install "game_arena @ git+https://github.com/google-deepmind/game_arena" absl-py anthropic requests tenacity pytest`,
+and substitute `python` for `uv run python` below.
 
-## Running a demo match
+---
 
-Two OpenRouter model slugs, one per team (even seats vs odd seats), one seed,
-plus its duplicate (same deals, teams swapped across seats):
+## Quickstart
+
+### 1. Free local smoke check (bots only, no API key)
+
+```bash
+uv run python -m runner.cli run \
+  --team-a heuristic \
+  --team-b random \
+  --seeds 2 --duplicate --out /tmp/truco-smoke
+
+# Re-drive the engine from seed + logged actions and verify byte-identical events
+uv run python -m runner.cli replay /tmp/truco-smoke/seed0_orig/engine_events.jsonl
+```
+
+### 2. Running LLM or decision-model matches
+
+Two OpenRouter model slugs, one per team (even seats vs. odd seats), one seed
+plus its duplicate:
 
 ```bash
 uv run python -m runner.cli run \
@@ -71,221 +267,245 @@ uv run python -m runner.cli run \
   --seeds 1 --duplicate --out runs/demo
 ```
 
-Useful flags:
+Useful `run` flags (every `--team-a-*` flag has a `--team-b-*` twin; JSON
+arguments may also be paths to JSON files):
 
 | Flag | Meaning |
 |---|---|
-| `--team-a-options '{"temperature":0.7,"max_tokens":8000,"reasoning":{"effort":"low"}}'` | Forwarded to the request body (`temperature`, `top_p`, `top_k`, `max_tokens`, `reasoning`, ...). Default `max_tokens` is 16384 so reasoning models have room. |
+| `--team-a <slug>` | OpenRouter slug, `openai:<model>`, `anthropic:<model>`, `deepseek:<model>`, `kimi:<model>`, `decision:<slug>`, `heuristic`, or `random`. Both teams may use the same slug (labels get `#A` / `#B` suffixes). |
+| `--team-a-options '{"temperature":0.7,"max_tokens":8000,"reasoning":{"effort":"low"}}'` | Forwarded to the request body (`temperature`, `top_p`, `top_k`, `max_tokens`, `reasoning`, ...). Default `max_tokens` is `16384` so reasoning models have headroom. |
 | `--team-a-provider '{"order":["OpenAI"],"allow_fallbacks":false}'` | OpenRouter provider pinning, sent verbatim as the `provider` object. The provider that actually served each request is logged. |
-| `--team-a-label mini` | Display label in the stats table. |
-| `--team-a random` | A uniformly random legal-action bot instead of a model (deterministic, useful as a baseline and for reproducibility checks). |
-| `--team-a heuristic` | A deterministic rule-based baseline (fixed card-strength thresholds for playing, raising, answering calls and mão de onze) instead of a model. See below. |
-| `--seeds N --start-seed S` | Seeds `S .. S+N-1`. |
-| `--duplicate / --no-duplicate` | Also play each seed with the two configurations swapped across seats. Default on. |
-| `--num-players {2,4,6}` | Default 4. |
-| `--parallel K` | Play K matches concurrently. |
-| `--max-reprompts` | Re-prompts after an illegal reply before the random fallback. Default 1 (the benchmark rule). |
-| `--team-a-api-options '{"timeout":300}'` | OpenRouter client settings: `timeout` (seconds, default 600), `referer` and `title` (attribution headers), `include_usage` (default true; request usage and cost in the reply). |
-| `--base-url URL` | Point `OpenRouterModel` at a self-hosted OpenAI-compatible endpoint (vLLM, Ollama). |
+| `--team-a-api-options '{"timeout":300}'` | Client settings: `timeout` (seconds, default `600`), `referer` and `title` (attribution headers), `include_usage` (default `true`). |
+| `--team-a-label mini` | Display label used in tables, logs, and ratings. |
+| `--seeds N --start-seed S` | Play seeds `S .. S+N-1`. |
+| `--duplicate / --no-duplicate` | Also play each seed with teams swapped across seats. Default on. |
+| `--num-players {2,4,6}` | Default `4`. |
+| `--parallel K` | Play `K` matches concurrently. |
+| `--max-reprompts M` | Re-prompts after an illegal reply before falling back to a random legal action. Default `1` (the benchmark rule). |
+| `--base-url URL` | Override the chat-completions URL (vLLM, Ollama, self-hosted OpenAI-compatible server) or the Decisions API URL. |
 | `--verbose` | Print every decision as it is applied. |
-| `--no-isolation-check` | Skip the hidden-card check on every prompt (see [Auditing a prompt](#auditing-a-prompt)). For debugging only; never use it for benchmark runs. |
+| `--no-isolation-check` | Skip the runtime hidden-card check on prompts. For debugging only — never use for benchmark runs. |
 
-Every `--team-a-*` flag has a `--team-b-*` twin. Both teams may use the same slug; the labels
-get `#A` / `#B` suffixes.
+---
 
-A JSON argument may also be a path to a JSON file.
+## Baselines and model backends
 
-### The heuristic baseline
+### The heuristic baseline (`heuristic`)
 
-`heuristic` is a deterministic rule-based player that sees only what a model
-would see. It scores its hand (manilha 3, then 3 → 2, 2 → 1.5, A → 1, K → 0.5,
-plus or minus 2 per trick won or lost), calls and answers raises by comparing
-that score to fixed thresholds that rise with the stake, never folds
-voluntarily, plays the lowest card that wins the trick (or the lowest card when
-its partner is already winning), leads the middle card in trick 1 and its
-strongest later, and decides mão de onze from the average card value of its
-team's hands. The full rule list is the docstring of `runner/heuristic.py`. The
-thresholds are versioned: changing any of them changes the bot, and therefore
-the rating anchor once it has at least 20 complete pairs against every opponent.
+`heuristic` (`runner/agents.py:HeuristicBotAgent`) is a deterministic rule-based player that
+sees only what an LLM sees. It scores its hand (manilha `3`, `3` → `2`, `2` →
+`1.5`, `A` → `1`, `K` → `0.5`, plus/minus `2` per trick won/lost), calls and
+answers raises by comparing that score to fixed thresholds that rise with the
+stake, never folds voluntarily, plays the lowest winning card (or lowest card
+when its partner is already winning), leads its middle card in trick 1 and its
+strongest later, and decides *mão de onze* from the average card value of its
+team's hands. Its thresholds are versioned because it serves as the Elo rating
+anchor once it has at least 20 complete pairs against every opponent.
+
+### Claude through the Anthropic API (`anthropic:<model>`)
+
+Use `anthropic:<model>` (or `"kind": "anthropic"` in a models file) to call
+Claude directly via the official `anthropic` SDK (`models.py:AnthropicModel`) with
+`ANTHROPIC_API_KEY`:
+
+```bash
+ANTHROPIC_API_KEY=sk-ant-... uv run python -m runner.cli run \
+  --team-a anthropic:claude-haiku-5-5 --team-b heuristic --seeds 1 --out runs/claude_pilot/haiku
+```
+
+* Prompts, illegal-action policy, and stats are identical to other LLM tracks.
+  The rules system instruction is marked `cache_control: {"type": "ephemeral"}`
+  so subsequent turns bill as cache reads (caching affects price only, never output).
+* Adaptive thinking stays enabled (`display: "summarized"`) and summaries are
+  logged. `--team-a-options '{"reasoning":{"effort":"high"}}'` configures
+  `output_config.effort`; sampling flags (`temperature`, `top_p`, `top_k`) are
+  not sent.
+* Refusals yield an empty reply and follow the normal re-prompt + random
+  fallback policy rather than falling back to another model.
+* Cost is computed from `models.PRICES_USD_PER_MTOK` (Opus 5.5, Sonnet
+  5.5, Haiku 5.5); models missing from the table report cost as `n/a`.
+
+### Direct OpenAI, DeepSeek, and Kimi APIs (`openai:`, `deepseek:`, `kimi:`)
+
+`models.py:DirectChatModel` routes directly to each provider's OpenAI-compatible
+chat completions endpoint without going through OpenRouter (useful when using
+your own platform credits or custom `--base-url` proxies):
+
+| Prefix / `kind` | Env var(s) | Default endpoint | Provider specifics |
+|---|---|---|---|
+| `openai:<model>` | `OPENAI_API_KEY` | `https://api.openai.com/v1/chat/completions` | Sends `max_completion_tokens`; translates `model_options["reasoning"]["effort"]` to `reasoning_effort`. |
+| `deepseek:<model>` | `DEEPSEEK_API_KEY` | `https://api.deepseek.com/chat/completions` | Captures `reasoning_content` (for `deepseek-reasoner`); pass `"max_tokens": 8192` for `deepseek-chat`. |
+| `kimi:<model>` | `KIMI_API_KEY` or `MOONSHOT_API_KEY` | `https://api.moonshot.ai/v1/chat/completions` | Captures `reasoning_content` and passes through `thinking`; override `base_url` to `https://api.moonshot.cn/v1/chat/completions` for `.cn` keys. |
+
+Direct chat endpoints return token counts only (no USD field), so cost is
+logged as `n/a` while `served_provider` records `"openai"`, `"deepseek"`, or
+`"kimi"`.
+
+### Decision models (`decision:<slug>`)
+
+Decision models (TypeSafe's Jev, Cloudflare's Clef, Perplexity's pplx-decider,
+Microsoft Decision 1, etc.) take a `state` and typed `questions` instead of
+generating text, returning the top option and a probability distribution over
+all options in one forward pass via OpenRouter's `POST /api/alpha/decisions`
+endpoint (`models.py:DecisionModel`, `OPENROUTER_API_KEY`). Select one with
+`--team-a decision:cloudflare/clef` or `"kind": "decision"` in a models file.
+
+* `runner/prompts.py` (`build_decision_state` / `build_decision_questions`) sends a two-part `state`: the rendered game
+  situation + legal actions first, followed by the full rules text (so provider
+  truncation can never cut the live game state), plus one `choice` question
+  whose options are the exact legal actions with one-line descriptions.
+* The seat plays the model's top option (`choice`). Any reply outside the legal
+  list is retried once and then replaced by the seeded random fallback.
+* Decision models never emit table talk. Each `response` event in
+  `transcript.jsonl` records `answers` with every option's probability.
+* Decision prompts define the decision-model track independently of the LLM
+  prompt templates.
+
+---
 
 ## Round-robin tournaments
 
-`tournament` plays every pairing of a list of models and is resumable: matches
-that already have a `summary.json` are skipped, so a run can be stopped and
-relaunched, extended with more seeds, or have failed matches replayed after a
-fix. A resumed run first checks every existing `summary.json` against the
-current match identity (player count, seed, orig/dup) and team settings (slug,
-provider, model and API options, re-prompts, label) and refuses to start if any
-differ; write changed settings to a new `--out` directory instead.
+`tournament` plays every pairing of a roster and is resumable: matches with an
+existing `summary.json` are skipped, so a run can be stopped, resumed, extended
+with more seeds, or repaired after failures. On resume, every existing
+`summary.json` is checked against the current match identity and team settings
+(slug, provider, model/API options, max reprompts, label), refusing to start on
+any mismatch.
 
 ```bash
-uv run python -m runner.cli tournament --models-file models.json --seeds 100 --duplicate \
-    --parallel 20 --out runs/rr [--exclude labelA/labelB] [--no-preflight]
+uv run python -m runner.cli tournament \
+  --models-file models.json --seeds 100 --duplicate \
+  --parallel 20 --out runs/rr [--exclude labelA/labelB] [--no-preflight]
 ```
 
-`models.json` is a list of `{"slug", "label", "provider", "model_options",
-"api_options", "base_url"}` objects; only `slug` is required (`"slug": "random"`
-or `"slug": "heuristic"` for the bots). `--start-seed`, `--num-players`,
-`--parallel` and `--max-reprompts` work as in `run`, and `--max-reprompts`
-applies to every model. `--no-resume` replays matches that already have a
-summary. A one-request preflight per model (skipped for the bots) runs first. The report (`tournament.json` and the printed table) has standings
-over all matches with Bradley–Terry Elo ratings and bootstrap confidence intervals
-(see [Ratings](#ratings)), and a head-to-head win-rate matrix. `tournament.json`
-also records the code version that produced it.
+`models.json` is a JSON array of objects with keys `slug` (required), `label`,
+`kind`, `provider`, `model_options`, `api_options`, and `base_url`:
 
-With duplicates enabled, matches are ordered by seed and pairing, and each
-original/duplicate pair runs as one unit in a single worker (the duplicate
-starts after its original finishes). The Kaggle `Budget` admits a pair as a
-unit: it starts an original only if the expected cost of both halves fits,
-always starts the duplicate of an admitted original, refuses the duplicate when
-its original was refused or failed, and charges failed matches at least the
-expected match cost. A match the budget refuses is not a failure: it is listed
-under `skipped` in `tournament.json`, with the reason, and not under `failures`.
+```json
+[
+  {"slug": "heuristic"},
+  {"slug": "google/gemini-2.5-flash", "label": "gemini-flash"},
+  {"kind": "anthropic", "slug": "claude-haiku-5-5", "label": "claude-haiku-5.5"},
+  {"kind": "decision", "slug": "perplexity/pplx-decider-flash-v1.2", "label": "pplx-decider-flash"}
+]
+```
 
-## Interpreting the outputs
+`--start-seed`, `--num-players`, `--parallel`, and `--max-reprompts` work as in
+`run`. `--no-resume` replays completed matches. Before starting, a one-request
+preflight runs for every non-bot model (disable with `--no-preflight`).
 
-`runs/demo/` contains one directory per match (`seed0_orig`, `seed0_dup`, ...)
-and `aggregate.json`.
+With `--duplicate`, each `orig + dup` pair executes as a unit on one worker
+(duplicate starts only after its original finishes). The Kaggle `Budget` helper
+likewise admits pairs atomically; matches refused by budget are listed under
+`skipped` in `tournament.json` rather than `failures`.
 
-Per match:
+---
+
+## Outputs, ratings, and prompt auditing
+
+### Output files
+
+A `run` directory contains one subdirectory per match (`seed0_orig/`,
+`seed0_dup/`, ...) plus `aggregate.json`. A `tournament` directory nests
+pairings (`<modelA>__vs__<modelB>/seed0_orig/...`) and writes `tournament.json`.
 
 | File | Contents |
 |---|---|
-| `transcript.jsonl` | Every event in order. Engine events (`source: engine`): deal (`hand_start`, all hands and the vira), `mao_de_onze`, `mao_de_ferro`, every `action` with its talk, `card_played`, `trick_result`, `raise_called` / `raise_accepted` / `raise_declined`, `hand_result` (winner, points, reason, stake history), `match_end`. Runner events (`source: runner`): `match_config` (seed, seat → exact slug, pinned provider, model options, and the full system instruction), `prompt` (the exact prompt text a seat received, decision type, legal list), `response` (main response, reasoning where the API exposes it, served provider, token usage, OpenRouter cost, latency), `illegal_action` (seat, hand, trick, attempt, raw response, legal list), `fallback_action` (the random replacement), `decision` (action, talk, source), and `match_error` (the error and the partial known cost, a lower bound, when a match fails). `match_config.code_version` records the source hash, Git state, package versions, and harness commit. |
-| `engine_events.jsonl` | Engine events only, no timestamps. Byte-identical for the same seed and action sequence. `uv run python -m runner.cli replay <file>` rebuilds the match from the seed plus logged actions and verifies this. |
-| `replay.txt` | Human-readable replay: deals, actions, talk, trick and hand results, illegal replies, fallbacks. |
-| `summary.json` | Winner, scores, hand-by-hand history, per-team and per-seat counters (decisions, illegal responses, fallbacks, folds, raise calls / opportunities, accept / decline / raise-back, mão de onze choices, tokens, cost, providers seen), and `code_version` (same shape as `match_config.code_version`). |
+| `transcript.jsonl` | Every event in order. Engine events (`source: engine`): `hand_start` (full deal & vira), `mao_de_onze`, `mao_de_ferro`, `action` (with talk), `card_played`, `trick_result`, `raise_called` / `raise_accepted` / `raise_declined`, `hand_result`, `match_end`. Runner events (`source: runner`): `match_config` (including `code_version` and system instruction), `prompt`, `response` (reply, reasoning, served provider, token usage, cost, latency, plus `answers` for decision models), `illegal_action`, `fallback_action`, `decision`, and `match_error` on failure. |
+| `engine_events.jsonl` | Engine events only, no timestamps. Byte-identical for a given `(seed, actions)`. Verified by `uv run python -m runner.cli replay <file>`. |
+| `replay.txt` | Human-readable match log: deals, actions, table talk, trick/hand outcomes, illegal replies, and fallbacks. |
+| `summary.json` | Winner, scores, hand-by-hand history, per-team and per-seat counters (decisions, illegal responses, fallbacks, folds, raise calls/opportunities, accept/decline/raise-back, *mão de onze* choices, tokens, cost, served providers), and `code_version`. |
 
-`aggregate.json` and the table printed at the end give, per model configuration:
-match win rate, net points per hand (final score margin divided by hands
-played), hands per match, illegal-action rate (illegal
-replies per model decision), fallback rate, fold rate (folds per turn where a
-fold was legal), raise call rate (per turn where a raise was legal), accept /
-decline / raise-back rates (per raise response), mão de onze forfeit rate, talk
-rate, tokens and requests per match, priced-response coverage, and cost per match
-extrapolated from OpenRouter's reported `usage.cost`. Known cost is the sum of
-priced responses (a lower bound); values are n/a when no response carried a cost.
-The JSON keeps the gross `points_per_hand` field for compatibility; displayed
-tables use the net value.
+`aggregate.json` and the printed summary report per configuration: match win
+rate, net points per hand, hands per match, illegal-action rate, fallback rate,
+fold rate, raise-call rate, accept/decline/raise-back rates, *mão de onze*
+forfeit rate, talk rate, tokens and requests per match, priced-response
+coverage, and extrapolated USD cost per match.
 
-### Ratings
+### Ratings (`runner/stats.py`)
 
-Tournament standings are sorted by a Bradley–Terry Elo fitted on match wins,
-which corrects for unequal schedules (not every model plays every other).
-The heuristic is an anchor candidate, used at 0 only after it has at least 20
-complete duplicate pairs against every other rated model; otherwise ratings are
-mean-zero over the rated models. Each played pairing adds +0.5 pseudo-wins per
-side so sweeps stay finite. Margin strength is a least-squares fit of points per
-duplicate pair (the orig and dup score margins summed). 95% CIs come from a
-1000-resample bootstrap that resamples whole seeds across pairings (orig and dup
-share deals, and incomplete units move with their seed), with a fixed RNG seed
-so reports are deterministic. Draws that omit a model or disconnect an otherwise
-connected win graph are redrawn up to 100 times per replicate. A disconnected
-graph makes BT ratings unavailable, but does not suppress raw win-rate CIs. The
-Bradley–Terry solver is a safeguarded Newton iteration and reports
-`fit_status`: if it does not converge, no unfinished point estimate is
-published and the report says so instead. If any bootstrap replicate fails to
-fit or omits a model, the BT CIs are suppressed and
-`ratings.bootstrap.bt_failed_resamples` records the count; win rates and margin
-strength are still reported. Margin CIs follow the same rule: draws that
-disconnect an otherwise connected graph of complete duplicate pairs are redrawn
-too, and if any replicate's margin fit still fails or omits a model, margin CIs
-are suppressed and `ratings.bootstrap.ms_failed_resamples` records the count.
-Ratings report tier boundaries when every tier ahead of the next is separated in
-at least 95% of joint BT Elo bootstrap replicates; order within a tier is not
-significant. Tiers are unavailable when BT is unavailable or a bootstrap fit
-fails. `tournament.json` holds these under `ratings` (method, anchor
-candidate and decision, connectivity, bootstrap settings, tier data and
-per-model fields), plus `bt_elo`, `bt_elo_ci`, `margin_strength`,
-`margin_strength_ci`, `win_rate_ci` and `tier` on each standings row and `pairs`,
-`pair_margin_mean`, `pair_record` on each `head_to_head` cell.
+* **Bradley–Terry Elo** is fitted to match wins via safeguarded Newton
+  iteration with `+0.5` pseudo-wins per side per played pairing (so sweeps stay
+  finite). `heuristic` anchors the scale at `0` once it has ≥20 complete
+  duplicate pairs against every other rated model; otherwise ratings are
+  mean-zero.
+* **Margin strength** is a least-squares fit of total points per duplicate pair
+  (`orig` + `dup` margins summed).
+* **Bootstrap 95% CIs** use 1,000 resamples of whole seeds across pairings with
+  a fixed RNG seed (deterministic reports; `orig` and `dup` of a seed always
+  move together). Disconnected win/pair graphs are redrawn up to 100 times;
+  non-convergent or disconnected fits suppress the affected estimates rather
+  than publishing partial numbers.
+* **Tiers** draw a boundary between adjacent models only when the upper group
+  outranks the lower group in ≥95% of joint BT Elo bootstrap replicates.
 
-### Auditing a prompt
+### Auditing prompts and information isolation
 
-Every `prompt` event in `transcript.jsonl` can be paired with the `match_config`
-event (which gives the seat's slug, pinned provider and model options) and its
-`response` event (which gives the provider that actually served it). The prompt
-text contains only the rendering of `TrucoMatch.observation(seat)` plus the
-legal action list. The runner checks every prompt against
-`TrucoMatch.hidden_cards(seat)` and raises `IsolationViolation` if a hidden
-card appears (public talk and the model's own quoted reply are redacted first).
-The check runs once the seat's decision returns, so a leaking prompt has
-already been sent to the model; what it guarantees is that the match stops
-before that prompt is logged or its action applied, and is recorded as a
-failure (a `match_error` event, no `summary.json`) that no aggregate counts.
-`tests/test_runner_match.py::test_every_prompt_is_information_isolated`
-replays a transcript alongside a fresh engine and greps every prompt the same way.
+Prompts are stateless single turns: the system instruction is the Truco
+Paulista rules text minus §13 plus the answer format; the user message is the
+rendered `TrucoMatch.observation(seat)` plus the exact legal action list. The
+soft parser reads the last `Final Answer:` line and accepts canonical Unicode
+(`PLAY K♦`), ASCII (`KD`), or words (`K of diamonds`, `Q de espadas`) as long
+as it matches exactly one legal action.
 
-Prompts are stateless single turns (system instruction = the rules text minus
-§13 plus the answer format; user message = observation + legal list). The
-observation already carries the full public history of the hand, all table
-talk, and the results of previous hands, so nothing is lost by not accumulating
-chat history. The action is read from the last `Final Answer:` line and matched
-to exactly one legal action; a card may be written as `PLAY K♦`, `K♦`, `KD`, or
-in words (`K of diamonds`, `Q de espadas`). A model that answers illegally is
-re-prompted once with its own
-previous reply quoted and the legal list repeated; a second illegal reply is
-replaced by a uniformly random legal action drawn from the engine's
-seed-derived fallback stream.
+Every prompt is checked against `TrucoMatch.hidden_cards(seat)` (after
+redacting public table talk and the model's own quoted reply) and raises
+`IsolationViolation` if any hidden card leaks. The check runs after the seat's
+decision returns, stopping the match before the prompt is logged or the action
+applied so no aggregate ever counts a leaking match.
+`tests/test_match.py::test_every_prompt_is_information_isolated`
+independently replays transcripts against a fresh engine to verify every prompt.
+
+---
 
 ## Kaggle Benchmarks
 
-The same round-robin also runs as a Kaggle Benchmarks task, on models served by
-Kaggle's Model Proxy and paid from its free daily quota.
+The same round-robin also runs on Kaggle's Model Proxy using its daily quota:
 
-* **Model layer.** `kbench_model.py` (`KbenchModel`, kind `kbench`) calls the
-  proxy and reports its cost in USD in the same `usage.cost` / `provider` shape
-  as OpenRouter, so stats and cost columns work unchanged.
-* **Task.** `kaggle_task/truco_cheap_rr.py` is a task template: every pairing
-  of the models in `MODELS` (cheap proxy models plus the heuristic) over
-  `SEEDS`, each with its duplicate. `kbench_task.quick_preflight` drops a model
-  that fails a short probe (for example HTTP 429 "heavy load") instead of
-  stalling on the harness's hour-long retry. `kbench_task.Budget` stops
-  starting matches at `BUDGET_USD`, admitting each original/duplicate pair as a
-  unit (see [Round-robin tournaments](#round-robin-tournaments)). Outputs go to
-  `truco_runs/` and `tournament.json`.
-* **Code on Kaggle.** A task does not see this working tree. It installs the
-  wheels in the `lfpmb1/truco-eval-wheels` dataset: this project's wheel
-  (`uv build --wheel`) and the pinned `game_arena` commit (`pip wheel --no-deps`),
-  built into `kaggle_task/dataset/`. A change to `truco/`, `runner/` or the
-  model layers reaches Kaggle only after the wheels are rebuilt and a new
-  dataset version is pushed. Every output records `code_version`
-  (`source_sha256` of the packaged files), which tells batches built from
-  different code apart.
-* **Daily driver.** `kaggle_task/daily.py` is meant to run every 30 minutes
-  from a scheduler. Each invocation collects a finished run into
-  `runs/kaggle_cheap_rr_v<N>/`, rebuilds the merged leaderboard
-  (`runs/kaggle_cheap_rr_leaderboard.txt` and
-  `runs/kaggle_cheap_rr_merged_tournament.json`: complete orig+dup pairs only,
-  a later run's copy of a match supersedes an earlier one, and exclusions are
-  listed), and, once the rolling daily quota has refilled, renders the template
-  with the next seeds and pushes it. Unfinished seeds are retried from a
-  bounded queue. State lives in `runs/kaggle_daily/state.json`; the job pauses
-  itself after two consecutive failed runs.
+* **Model layer (`models.py:KbenchModel`):** `KbenchModel` (`kind: "kbench"`) wraps
+  the Kaggle Model Proxy and reports USD cost and provider in the same shape as
+  OpenRouter.
+* **Task (`kaggle_task/truco_cheap_rr.py`):** Runs every pairing in `MODELS`
+  over `SEEDS` with duplicates. `runner.tournament.quick_preflight` drops
+  overloaded models (e.g. HTTP 429) with a short probe rather than stalling on
+  long retries, and `runner.tournament.Budget` caps spend while admitting
+  `orig + dup` pairs atomically.
+* **Wheel packaging:** Kaggle executes prebuilt wheels from the
+  `lfpmb1/truco-eval-wheels` dataset (`kaggle_task/dataset/`). Code changes
+  reach Kaggle only after rebuilding wheels (`uv build --wheel` +
+  `pip wheel --no-deps` for the pinned `game_arena` commit) and pushing a new
+  dataset version.
+* **Daily driver (`kaggle_task/daily.py`):** Polls Kaggle status, downloads
+  completed runs into `runs/kaggle_cheap_rr_v<N>/`, rebuilds the merged
+  leaderboard (`runs/kaggle_cheap_rr_leaderboard.txt` and
+  `runs/kaggle_cheap_rr_merged_tournament.json`), retries incomplete seeds via
+  a bounded queue, and schedules the next batch once daily quota refills.
 
 ```bash
-uv run python kaggle_task/daily.py --dry-run  # read Kaggle status and logs only
-uv run python kaggle_task/daily.py --merge    # only rebuild the merged leaderboard
-# Zero-cost local run of the task with bots in place of the proxy models; it writes
-# into the current directory, so start from a scratch directory:
-TRUCO_DRY_RUN=1 uv run --project /path/to/truco-eval python /path/to/truco-eval/kaggle_task/truco_cheap_rr.py
+uv run python kaggle_task/daily.py --dry-run  # inspect Kaggle status only
+uv run python kaggle_task/daily.py --merge    # rebuild merged leaderboard from local runs/
+
+# Zero-cost local dry run of the Kaggle task (bots in place of proxy models);
+# run from a scratch directory because it writes truco_runs/ and *.json locally:
+REPO=$PWD; mkdir -p /tmp/truco-kaggle-dry && cd /tmp/truco-kaggle-dry && \
+  TRUCO_DRY_RUN=1 uv run --project "$REPO" python "$REPO/kaggle_task/truco_cheap_rr.py"
 ```
 
-`kaggle` and `kaggle-benchmarks` are dev dependencies, so the Kaggle CLI is
-`uv run kaggle b ...`. Pushing a task (`kaggle b t push`, or `daily.py` with no
-flag) runs it at once and spends proxy quota.
+---
 
 ## Reproducibility
 
-* The deal of hand *k* depends only on `(seed, k)`, so duplicate matches see the
-  same deals regardless of how earlier hands went, and the random fallback uses
-  a separate seed-derived stream.
-* `TrucoMatch` is deterministic given the action sequence: the engine event log
-  is a pure function of `(seed, actions)`. With random bots on both sides, two
-  runs produce byte-identical `transcript.jsonl`, `engine_events.jsonl` and
-  `replay.txt`. With LLMs, sampling is not deterministic even at temperature 0,
-  so reproduce a match from its log with `runner.cli replay` rather than by
-  re-querying the models.
+* Deals for hand *k* are derived strictly from `(seed, k)`, independent of
+  earlier play; random fallbacks draw from an independent seed-derived stream.
+* `TrucoMatch` is fully deterministic given `(seed, actions)`. Bot-only runs
+  produce byte-identical `transcript.jsonl`, `engine_events.jsonl`, and
+  `replay.txt`. LLM sampling is non-deterministic even at temperature 0, so
+  verify logged matches with `runner.cli replay`.
+* Every `match_config`, `summary.json`, and `tournament.json` stamps
+  `code_version` (`source_sha256` of packaged modules, Git commit/dirty status,
+  and installed package versions).
+
+---
 
 ## Engine API (OpenSpiel-flavored)
 
@@ -294,31 +514,30 @@ from truco import TrucoMatch
 
 m = TrucoMatch(seed=0, num_players=4)
 while not m.is_terminal():
-    seat = m.current_actor()          # includes raise responses and mão de onze deciders
-    legal = m.legal_actions(seat)     # exact strings, e.g. "PLAY Q♠", "TRUCO", "ACCEPT", "MAO_PLAY", "PLAY 2"
-    obs = m.observation(seat)         # only what §12 allows this seat to see
-    m.apply_action(seat, legal[0], talk="optional ≤200-char table talk")
+  seat = m.current_actor()        # includes raise responses and mão de onze deciders
+  legal = m.legal_actions(seat)   # exact strings: "PLAY Q♠", "TRUCO", "ACCEPT", "MAO_PLAY", ...
+  obs = m.observation(seat)       # only what §12 allows this seat to see
+  m.apply_action(seat, legal[0], talk="optional ≤200-char table talk")
 print(m.returns(), m.scores, m.serialize_events())
 ```
 
-`current_actor()` returns `-4` (`TERMINAL_PLAYER`, OpenSpiel's terminal id)
-when the match is over. `random_legal_action(seat)` draws from the seeded
-fallback stream. Constructor extras for tests: `initial_scores={"A": 11, "B": 6}`,
-`scripted_deals=[Deal(...)]`.
+`current_actor()` returns `-4` (`TERMINAL_PLAYER`, matching OpenSpiel's
+terminal player id) once the match ends. `random_legal_action(seat)` draws from
+the seeded fallback stream. Testing hooks: `initial_scores={"A": 11, "B": 6}`
+and `scripted_deals=[Deal(...)]`.
 
-## Layout
+---
 
-```
-pyproject.toml    uv project: dependencies (harness pinned by git commit), dev group, pytest config
-uv.lock           locked environment
-truco/            cards.py (ranks, manilhas, strength), match.py (TrucoMatch, resolve_trick, hand_winner)
-model_common.py   policy shared by the model layers (max_tokens default, retry codes, cost/provider)
-openrouter_model.py, kbench_model.py
-runner/           rules_text.py, prompts.py, render.py, parsers.py, sampler.py, agents.py,
-                  config.py, match_log.py, match_runner.py, stats.py, ratings.py, tournament.py,
-                  replay.py, kbench_task.py, version.py, cli.py
-kaggle_task/      truco_cheap_rr.py (Kaggle task template), daily.py (daily driver)
-tests/            engine, model-layer (mock HTTP server), parser, sampler, orchestrator, CLI tests
-AMBIGUITIES.md    rule edge cases and the resolutions implemented
-docs/             inside-truco-eval.html, a standalone snapshot of the explainer page
+## Repository layout
+
+```text
+pyproject.toml  uv project config, pinned game_arena harness commit, pytest and ruff config
+uv.lock         locked dependency graph
+truco.py        pure-Python Truco Paulista engine (cards, manilhas, tricks, hands, TrucoMatch)
+models.py       shared policy + OpenRouter, direct OpenAI/DeepSeek/Kimi, Kaggle Proxy, Anthropic, and Decisions API models
+runner/         config.py, prompts.py, agents.py, match.py, stats.py, tournament.py, cli.py
+kaggle_task/    truco_cheap_rr.py (Kaggle Benchmarks task), daily.py (automated runner)
+tests/          consolidated unit, mock HTTP/SDK, orchestrator, ratings, CLI, and 10k-match tests
+docs/           self-contained HTML snapshots (truco-eval-leaderboard.html, inside-truco-eval.html)
+AGENTS.md       minimal operational guardrails for coding agents (style/invariants live in pyproject.toml & tests/test_repo_conventions.py)
 ```
