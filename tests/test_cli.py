@@ -1,3 +1,5 @@
+"""CLI entrypoint tests (``run``, ``tournament``, ``replay``)."""
+
 from __future__ import annotations
 
 import json
@@ -53,15 +55,15 @@ def test_format_table_handles_missing_values():
 
 
 def test_cli_survives_a_failing_match(tmp_path, monkeypatch, capsys):
-  from runner import cli as cli_mod
-  real = cli_mod.play_match
+  from runner import match as truco_match
+  real = truco_match.play_match
   def flaky(spec, **kw):
     if spec.match_id == "seed1_orig":
       raise RuntimeError("provider down")
     return real(spec, **kw)
-  monkeypatch.setattr(cli_mod, "play_match", flaky)
+  monkeypatch.setattr(truco_match, "play_match", flaky)
   out = str(tmp_path / "run")
-  rc = cli_mod.main(["run", "--team-a", "random", "--team-b", "random", "--seeds", "2",
+  rc = cli.main(["run", "--team-a", "random", "--team-b", "random", "--seeds", "2",
                      "--no-duplicate", "--out", out])
   assert rc == 1
   with open(os.path.join(out, "aggregate.json"), encoding="utf-8") as f:

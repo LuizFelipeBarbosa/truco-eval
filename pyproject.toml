@@ -29,10 +29,10 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-only-include = ["truco", "runner", "model_common.py", "openrouter_model.py", "kbench_model.py",
-                "decision_model.py", "anthropic_model.py"]
+only-include = ["truco.py", "models.py", "runner"]
 
 [tool.pytest.ini_options]
+pythonpath = ["."]
 testpaths = ["tests"]
 addopts = "-q"
 filterwarnings = ["ignore::DeprecationWarning"]
@@ -44,25 +44,29 @@ indent-width = 2
 extend-exclude = ["vendor", "runs", "docs"]
 
 [tool.ruff.lint]
-# Pyflakes, the core pycodestyle errors and import sorting. Long lines (E501) are not enforced.
-select = ["E4", "E7", "E9", "F", "I"]
+# Pyflakes, core pycodestyle, import sorting + required future annotations,
+# absolute/banned imports, PEP 585/604 typing, module docstrings, double quotes, pytest style.
+select = [
+    "E4", "E7", "E9", "F", "I", "I002",
+    "TID251", "TID252", "UP006", "UP007", "D100", "Q000", "PT009", "PT027", "W191",
+]
 # House style the codebase uses on purpose: `l` loop names, named lambdas, `a; b` in tests.
 ignore = ["E731", "E741", "E702"]
 
 [tool.ruff.lint.per-file-ignores]
-# Notebook-style task: the imports follow the cell that installs the wheels.
-"kaggle_task/truco_cheap_rr.py" = ["E402"]
+# Notebook-style task: imports follow the cell that installs the wheels; markdown cell header.
+"kaggle_task/truco_cheap_rr.py" = ["E402", "D100", "I002"]
+"runner/__init__.py" = ["D100", "I002"]
+
+[tool.ruff.lint.flake8-tidy-imports]
+ban-relative-imports = "all"
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"pathlib".msg = "Use os.path instead of pathlib."
+"unittest".msg = "Write plain pytest functions instead of unittest."
 
 [tool.ruff.lint.isort]
 # Google style: one alphabetical block per section, `import x` and `from x import y` mixed.
 force-sort-within-sections = true
-known-first-party = [
-    "truco",
-    "runner",
-    "kaggle_task",
-    "model_common",
-    "openrouter_model",
-    "kbench_model",
-    "anthropic_model",
-    "decision_model",
-]
+known-first-party = ["truco", "models", "runner", "kaggle_task"]
+required-imports = ["from __future__ import annotations"]
