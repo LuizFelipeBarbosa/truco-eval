@@ -7,7 +7,7 @@ and special 11-point endgame rules (*mão de onze* and *mão de ferro*).
 
 ## How it works
 
-1. **Deterministic pure-Python engine (`truco/`).** The deal of hand *k* depends
+1. **Deterministic pure-Python engine (`truco.py`).** The deal of hand *k* depends
    only on `(seed, k)`. Every match writes `engine_events.jsonl`, which
    `runner.cli replay` re-drives and verifies byte for byte.
 2. **Duplicate pairs eliminate seat bias and deal luck.** Every seed is played
@@ -37,58 +37,59 @@ Dependencies only point downward:
 
 | Layer | Files | Purpose |
 |---|---|---|
-| Game engine | `truco/cards.py`, `truco/match.py` | Standalone deterministic Truco Paulista engine with an OpenSpiel-flavored interface. Stdlib only — no LLM or harness imports. |
-| Model layers | `model_common.py`, `openrouter_model.py`, `kbench_model.py`, `anthropic_model.py`, `decision_model.py` | Provider adapters for OpenRouter chat, Kaggle Model Proxy, Anthropic Messages API, and OpenRouter's Decisions API. `model_common.py` centralizes the shared `max_tokens` default (`16384`), non-retryable 4xx policy, thought splitting, and cost/provider readers. |
-| Orchestrator | `runner/` | Prompt rendering, information-isolation checks, soft action parser, custom Game Arena sampler, deterministic `heuristic` / `random` bots, JSONL logging, aggregate stats, Bradley–Terry ratings, resumable round-robin tournaments, replay verifier, and CLI. |
+| Game engine | `truco.py` | Standalone deterministic Truco Paulista engine (cards, manilhas, tricks, hands, `TrucoMatch`) with an OpenSpiel-flavored interface. Stdlib only — no LLM or harness imports. |
+| Model layers | `models.py` | Shared policy (`DEFAULT_MAX_TOKENS = 16384`, non-retryable 4xx, thought splitting, cost/provider readers) plus provider adapters: `OpenRouterModel`, `DirectChatModel` (OpenAI, DeepSeek, Kimi), `KbenchModel`, `AnthropicModel`, and `DecisionModel`. |
+| Orchestrator | `runner/` | `config.py` (configs & version stamping), `prompts.py` (rules, rendering, LLM & decision prompts), `agents.py` (parsers, sampler, bots, agents), `match.py` (match loop, logging, isolation, replay), `stats.py` (aggregates & Bradley–Terry ratings), `tournament.py` (round-robins & Kaggle budget/preflight), `cli.py`. |
 | Kaggle tasks & ops | `kaggle_task/` | Kaggle Benchmarks task template (`truco_cheap_rr.py`) and automated daily driver (`daily.py`) that collects completed runs, merges leaderboards, and schedules the next seeds. |
 
-`AMBIGUITIES.md` documents every rule edge case left open by the Truco Paulista
-specification and the exact resolution implemented by the engine and runner.
+Rule edge cases and architectural invariants are pinned by executable tests in
+`tests/test_truco.py` and `tests/test_repo_conventions.py`.
 
 ---
 
 ## Benchmark results
 
-Three separate benchmark studies have been run to date. Because each uses its
+Four separate benchmark studies have been run to date. Because each uses its
 own roster, provider, or prompt track (chat LLMs vs. decision models), their
 results are reported separately and are not merged into a single Elo scale.
 
-### 1. Kaggle cheap-model round-robin (1,540 matches, Nov 2026)
+### 1. Kaggle cheap-model round-robin (1,620 matches, Dec 2026)
 
 Five low-cost models on Kaggle's Model Proxy plus the deterministic `heuristic`
-baseline, merged across 17 runs (`v1`–`v17`, 770 complete duplicate pairs; 10
-unpaired matches excluded, 67 superseded by later re-runs; `$134.60` total
+baseline, merged across 18 runs (`v1`–`v18`, 810 complete duplicate pairs; 11
+unpaired matches excluded, 67 superseded by later re-runs; `$142.42` total
 proxy spend). Interactive view: [`docs/truco-eval-leaderboard.html`](docs/truco-eval-leaderboard.html).
 
 #### Standings
 
 | Tier | Model | Matches | Wins | Win rate (95% CI) | BT Elo (95% CI) | Margin/pair | Net/hand | Illegal | $/match |
 |---:|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| 1 | `heuristic` *(anchor)* | 502 | 422 | 0.841 [0.80, 0.87] | **+0** [+0, +0] | +0.0 | +0.563 | n/a | n/a |
-| 2 | `gemini-3.5-flash-lite` | 616 | 344 | 0.558 [0.53, 0.59] | **−215** [−261, −172] | −7.8 | +0.111 | 0.00% | $0.082 |
-| 2 | `gemini-3.1-flash-lite` | 616 | 320 | 0.519 [0.49, 0.55] | **−239** [−294, −190] | −8.7 | +0.052 | 0.05% | $0.065 |
-| 3 | `qwen3-next-80b` | 362 | 165 | 0.456 [0.42, 0.50] | **−303** [−362, −253] | −11.5 | −0.066 | 0.16% | $0.049 |
-| 4 | `gpt-oss-20b` | 368 | 127 | 0.345 [0.30, 0.39] | **−374** [−438, −315] | −16.4 | −0.474 | 2.23% | $0.033 |
-| 4 | `gpt-5.4-nano` | 616 | 162 | 0.263 [0.23, 0.30] | **−403** [−459, −353] | −16.5 | −0.366 | 0.07% | $0.024 |
+| 1 | `heuristic` *(anchor)* | 542 | 458 | 0.845 [0.81, 0.88] | **+0** [+0, +0] | +0.0 | +0.575 | n/a | n/a |
+| 2 | `gemini-3.5-flash-lite` | 656 | 363 | 0.553 [0.52, 0.58] | **−222** [−272, −179] | −8.2 | +0.096 | 0.00% | $0.082 |
+| 3 | `gemini-3.1-flash-lite` | 658 | 340 | 0.517 [0.48, 0.55] | **−245** [−298, −198] | −9.0 | +0.046 | 0.05% | $0.066 |
+| 4 | `qwen3-next-80b` | 362 | 165 | 0.456 [0.41, 0.50] | **−310** [−370, −261] | −11.8 | −0.066 | 0.16% | $0.049 |
+| 5 | `gpt-oss-20b` | 368 | 127 | 0.345 [0.30, 0.39] | **−381** [−442, −322] | −16.7 | −0.474 | 2.23% | $0.033 |
+| 5 | `gpt-5.4-nano` | 654 | 167 | 0.255 [0.22, 0.29] | **−414** [−469, −364] | −16.8 | −0.372 | 0.07% | $0.025 |
 
-*Ratings: Bradley–Terry Elo anchored at `heuristic = 0` (+0.5 pseudo-wins per side per pairing); 95% CIs from 1,000 whole-seed bootstrap resamples. Tiers require ≥95% bootstrap separation; within-tier order is not statistically separated (`gemini-3.5-flash-lite` beats `gemini-3.1-flash-lite` in 94.6% of resamples; `gpt-oss-20b` beats `gpt-5.4-nano` in 89.4%).*
+*Ratings: Bradley–Terry Elo anchored at `heuristic = 0` (+0.5 pseudo-wins per side per pairing); 95% CIs from 1,000 whole-seed bootstrap resamples. Tiers require ≥95% bootstrap separation (`gemini-3.5-flash-lite` separates above `gemini-3.1-flash-lite` in 95.1% of resamples; `gpt-oss-20b` and `gpt-5.4-nano` share tier 5 at 92.7% separation).*
 
 #### Head-to-head win rate (row beats column, matches in parentheses)
 
 | | `heuristic` | `gemini-3.5-flash-lite` | `gemini-3.1-flash-lite` | `qwen3-next-80b` | `gpt-oss-20b` | `gpt-5.4-nano` |
 |---|---:|---:|---:|---:|---:|---:|
-| **`heuristic`** | — | 0.82 (134) | 0.85 (134) | 0.66 (50) | 0.80 (50) | 0.93 (134) |
-| **`gemini-3.5-flash-lite`** | 0.18 (134) | — | 0.50 (162) | 0.65 (78) | 0.76 (80) | 0.78 (162) |
-| **`gemini-3.1-flash-lite`** | 0.15 (134) | 0.50 (162) | — | 0.51 (78) | 0.70 (80) | 0.76 (162) |
+| **`heuristic`** | — | 0.83 (148) | 0.84 (148) | 0.66 (50) | 0.80 (50) | 0.94 (146) |
+| **`gemini-3.5-flash-lite`** | 0.17 (148) | — | 0.51 (176) | 0.65 (78) | 0.76 (80) | 0.79 (174) |
+| **`gemini-3.1-flash-lite`** | 0.16 (148) | 0.49 (176) | — | 0.51 (78) | 0.70 (80) | 0.76 (176) |
 | **`qwen3-next-80b`** | 0.34 (50) | 0.35 (78) | 0.49 (78) | — | 0.55 (78) | 0.51 (78) |
 | **`gpt-oss-20b`** | 0.20 (50) | 0.24 (80) | 0.30 (80) | 0.45 (78) | — | 0.49 (80) |
-| **`gpt-5.4-nano`** | 0.07 (134) | 0.22 (162) | 0.24 (162) | 0.49 (78) | 0.51 (80) | — |
+| **`gpt-5.4-nano`** | 0.06 (146) | 0.21 (174) | 0.24 (176) | 0.49 (78) | 0.51 (80) | — |
 
 #### Key findings
 
-* **The deterministic heuristic still beats every cheap LLM by >200 Elo**, winning 84.1% of its matches overall (and 66%–93% against individual models).
+* **The deterministic heuristic still beats every cheap LLM by >220 Elo**, winning 84.5% of its matches overall (and 66%–94% against individual models).
+* **Five separated tiers:** `gemini-3.5-flash-lite` (Tier 2) now cleanly separates above `gemini-3.1-flash-lite` (Tier 3) in 95.1% of bootstrap resamples; only `gpt-oss-20b` and `gpt-5.4-nano` remain tied in Tier 5.
 * **Raising aggressively does not automatically pay off:** `qwen3-next-80b` calls a raise on 46.9% of legal opportunities (nearly 4× the heuristic's 12.3%) and scores the highest gross points per hand (1.41), but gives back even more and nets −0.07 points/hand.
-* **Passivity is equally exploitable:** `gpt-5.4-nano` calls a raise on only 1.2% of chances while accepting 75.2% of opponent raises, finishing last at −403 Elo.
+* **Passivity is equally exploitable:** `gpt-5.4-nano` calls a raise on only 1.2% of chances while accepting 75.4% of opponent raises, finishing last at −414 Elo.
 * **Long reasoning traces hurt reliability:** `gpt-oss-20b` averages ~125k output tokens per match (vs. ~8–9k for the Gemini Flash Lite models) and produces 2.23% illegal responses (over 10× higher than any other model in the pool).
 
 ---
@@ -115,7 +116,7 @@ hand-by-hand walkthrough: [`docs/inside-truco-eval.html`](docs/inside-truco-eval
 #### Decision-model track: 10 models vs. `heuristic` (200 matches)
 
 Each decision model played 20 matches (10 complete duplicate pairs) against the
-`heuristic` baseline via OpenRouter's Decisions API (`runner/decision_prompts.py`).
+`heuristic` baseline via OpenRouter's Decisions API (`runner/prompts.py`).
 Because decision models return a probability distribution directly over the
 legal options rather than free-form text, every model achieved **0.0% illegal
 actions** at sub-cent cost per match.
@@ -163,6 +164,28 @@ models head-to-head overall (`17–1` combined).
 
 ---
 
+### 4. Direct-API fast/cheap round-robin *(partial run, 31 matches, Dec 2026)*
+
+Direct platform-key round-robin (`runs/direct_fast_rr/`) comparing
+`anthropic:claude-haiku-5-5`, `openai:gpt-5-mini`, `deepseek:deepseek-chat`
+(`max_tokens: 8192`), `kimi:kimi-k2.6`, and `heuristic` (target: 5 duplicate
+pairs per pairing; paused at 31 completed matches / 15 complete duplicate pairs
++ 1 unpaired match). *Sample sizes are small and `kimi-k2.6` completed 0
+matches before pause — treat as interim results.*
+
+| Tier | Model | Provider | Matches | Wins | Win rate (95% CI) | BT Elo *(zero-centred)* | Margin/pair | Net/hand | Illegal |
+|---:|---|---|---:|---:|---:|---:|---:|---:|---:|
+| 1 | `heuristic` | Rule-based bot | 15 | 13 | 0.867 [0.67, 1.00] | **+188** [+77, +346] | +9.2 | +0.497 | n/a |
+| 2 | `claude-haiku-5.5` | Anthropic | 18 | 8 | 0.444 [0.39, 0.50] | **−31** [−72, +0] | −1.5 | −0.073 | 0.00% |
+| 2 | `gpt-5-mini` | OpenAI | 14 | 5 | 0.357 [0.33, 0.40] | **−75** [−114, −62] | −3.2 | −0.148 | 0.00% |
+| 2 | `deepseek-chat` | DeepSeek | 15 | 5 | 0.333 [0.17, 0.50] | **−82** [−214, +0] | −4.5 | −0.204 | 0.20% |
+| n/a | `kimi-k2.6` | Moonshot | 0 | 0 | n/a | n/a | n/a | n/a | n/a |
+
+* **Head-to-head so far:** `heuristic` went `5–1` vs. `claude-haiku-5.5`, `4–1` vs. `deepseek-chat`, and `4–0` vs. `gpt-5-mini`; among the LLMs, `claude-haiku-5.5` led `deepseek-chat` `4–2` and split `3–3` with `gpt-5-mini`, while `gpt-5-mini` and `deepseek-chat` split `2–2`.
+* **Latency & thinking behavior:** `deepseek-chat` (~2.6s/turn, ~330 output tok) and `claude-haiku-5.5` (~6s/turn, ~1.2k output tok, `$0.049`/match) were fast; `gpt-5-mini` averaged ~30s/turn (~1.8k tok at default `medium` reasoning); `kimi-k2.6` ran in thinking mode by default, spending ~5k–8k reasoning tokens and ~100–200s per turn (pass `"thinking": {"type": "disabled"}` or a `-highspeed` model for fast runs).
+
+---
+
 ### Interactive visual snapshots
 
 Self-contained HTML files in `docs/` embed their data directly and open in any
@@ -170,7 +193,7 @@ browser without a server:
 
 | File | Contents |
 |---|---|
-| [`docs/truco-eval-leaderboard.html`](docs/truco-eval-leaderboard.html) | Interactive Kaggle round-robin leaderboard (`v1`–`v17`, 1,540 matches): Elo intervals, tier boundaries, head-to-head matrix, play-style bars, pipeline diagram, and an annotated real prompt/reply example. |
+| [`docs/truco-eval-leaderboard.html`](docs/truco-eval-leaderboard.html) | Interactive Kaggle round-robin leaderboard (`v1`–`v18`, 1,620 matches): Elo intervals, 5 tier boundaries, head-to-head matrix, play-style bars, pipeline diagram, and an annotated real prompt/reply example. |
 | [`docs/inside-truco-eval.html`](docs/inside-truco-eval.html) | Diagram-led explainer of Truco Paulista, a step-through of one full hand (`seed0_orig`), the harness architecture, and an analysis of the 200-match `deepseek-v4.1-flash` vs. `glm-5.3-flash` study. |
 
 ---
@@ -182,8 +205,11 @@ required by the Game Arena harness; `.python-version` pins 3.12.
 
 ```bash
 uv sync                               # creates .venv, installs harness (pinned commit) and dev tools
-export OPENROUTER_API_KEY=sk-or-...   # needed for OpenRouter chat and decision models
-export ANTHROPIC_API_KEY=sk-ant-...   # needed only for direct Anthropic API runs
+export OPENROUTER_API_KEY=sk-or-...   # OpenRouter chat & decision models
+export ANTHROPIC_API_KEY=sk-ant-...   # direct Anthropic API (anthropic:<model>)
+export OPENAI_API_KEY=sk-...          # direct OpenAI API (openai:<model>)
+export DEEPSEEK_API_KEY=sk-...        # direct DeepSeek API (deepseek:<model>)
+export MOONSHOT_API_KEY=sk-...        # direct Kimi/Moonshot API (kimi:<model>; KIMI_API_KEY also accepted)
 ```
 
 Game Arena is declared in `pyproject.toml` as a git dependency pinned to a
@@ -246,7 +272,7 @@ arguments may also be paths to JSON files):
 
 | Flag | Meaning |
 |---|---|
-| `--team-a <slug>` | OpenRouter model slug, `anthropic:<model>`, `decision:<slug>`, `heuristic`, or `random`. Both teams may use the same slug (labels get `#A` / `#B` suffixes). |
+| `--team-a <slug>` | OpenRouter slug, `openai:<model>`, `anthropic:<model>`, `deepseek:<model>`, `kimi:<model>`, `decision:<slug>`, `heuristic`, or `random`. Both teams may use the same slug (labels get `#A` / `#B` suffixes). |
 | `--team-a-options '{"temperature":0.7,"max_tokens":8000,"reasoning":{"effort":"low"}}'` | Forwarded to the request body (`temperature`, `top_p`, `top_k`, `max_tokens`, `reasoning`, ...). Default `max_tokens` is `16384` so reasoning models have headroom. |
 | `--team-a-provider '{"order":["OpenAI"],"allow_fallbacks":false}'` | OpenRouter provider pinning, sent verbatim as the `provider` object. The provider that actually served each request is logged. |
 | `--team-a-api-options '{"timeout":300}'` | Client settings: `timeout` (seconds, default `600`), `referer` and `title` (attribution headers), `include_usage` (default `true`). |
@@ -266,7 +292,7 @@ arguments may also be paths to JSON files):
 
 ### The heuristic baseline (`heuristic`)
 
-`heuristic` (`runner/heuristic.py`) is a deterministic rule-based player that
+`heuristic` (`runner/agents.py:HeuristicBotAgent`) is a deterministic rule-based player that
 sees only what an LLM sees. It scores its hand (manilha `3`, `3` → `2`, `2` →
 `1.5`, `A` → `1`, `K` → `0.5`, plus/minus `2` per trick won/lost), calls and
 answers raises by comparing that score to fixed thresholds that rise with the
@@ -279,7 +305,7 @@ anchor once it has at least 20 complete pairs against every opponent.
 ### Claude through the Anthropic API (`anthropic:<model>`)
 
 Use `anthropic:<model>` (or `"kind": "anthropic"` in a models file) to call
-Claude directly via the official `anthropic` SDK (`anthropic_model.py`) with
+Claude directly via the official `anthropic` SDK (`models.py:AnthropicModel`) with
 `ANTHROPIC_API_KEY`:
 
 ```bash
@@ -296,8 +322,24 @@ ANTHROPIC_API_KEY=sk-ant-... uv run python -m runner.cli run \
   not sent.
 * Refusals yield an empty reply and follow the normal re-prompt + random
   fallback policy rather than falling back to another model.
-* Cost is computed from `anthropic_model.PRICES_USD_PER_MTOK` (Opus 5.5, Sonnet
+* Cost is computed from `models.PRICES_USD_PER_MTOK` (Opus 5.5, Sonnet
   5.5, Haiku 5.5); models missing from the table report cost as `n/a`.
+
+### Direct OpenAI, DeepSeek, and Kimi APIs (`openai:`, `deepseek:`, `kimi:`)
+
+`models.py:DirectChatModel` routes directly to each provider's OpenAI-compatible
+chat completions endpoint without going through OpenRouter (useful when using
+your own platform credits or custom `--base-url` proxies):
+
+| Prefix / `kind` | Env var(s) | Default endpoint | Provider specifics |
+|---|---|---|---|
+| `openai:<model>` | `OPENAI_API_KEY` | `https://api.openai.com/v1/chat/completions` | Sends `max_completion_tokens`; translates `model_options["reasoning"]["effort"]` to `reasoning_effort`. |
+| `deepseek:<model>` | `DEEPSEEK_API_KEY` | `https://api.deepseek.com/chat/completions` | Captures `reasoning_content` (for `deepseek-reasoner`); pass `"max_tokens": 8192` for `deepseek-chat`. |
+| `kimi:<model>` | `KIMI_API_KEY` or `MOONSHOT_API_KEY` | `https://api.moonshot.ai/v1/chat/completions` | Captures `reasoning_content` and passes through `thinking`; override `base_url` to `https://api.moonshot.cn/v1/chat/completions` for `.cn` keys. |
+
+Direct chat endpoints return token counts only (no USD field), so cost is
+logged as `n/a` while `served_provider` records `"openai"`, `"deepseek"`, or
+`"kimi"`.
 
 ### Decision models (`decision:<slug>`)
 
@@ -305,10 +347,10 @@ Decision models (TypeSafe's Jev, Cloudflare's Clef, Perplexity's pplx-decider,
 Microsoft Decision 1, etc.) take a `state` and typed `questions` instead of
 generating text, returning the top option and a probability distribution over
 all options in one forward pass via OpenRouter's `POST /api/alpha/decisions`
-endpoint (`decision_model.py`, `OPENROUTER_API_KEY`). Select one with
+endpoint (`models.py:DecisionModel`, `OPENROUTER_API_KEY`). Select one with
 `--team-a decision:cloudflare/clef` or `"kind": "decision"` in a models file.
 
-* `runner/decision_prompts.py` sends a two-part `state`: the rendered game
+* `runner/prompts.py` (`build_decision_state` / `build_decision_questions`) sends a two-part `state`: the rendered game
   situation + legal actions first, followed by the full rules text (so provider
   truncation can never cut the live game state), plus one `choice` question
   whose options are the exact legal actions with one-line descriptions.
@@ -316,8 +358,8 @@ endpoint (`decision_model.py`, `OPENROUTER_API_KEY`). Select one with
   list is retried once and then replaced by the seeded random fallback.
 * Decision models never emit table talk. Each `response` event in
   `transcript.jsonl` records `answers` with every option's probability.
-* `runner/decision_prompts.py` defines the decision-model track independently
-  of the LLM prompt templates.
+* Decision prompts define the decision-model track independently of the LLM
+  prompt templates.
 
 ---
 
@@ -380,7 +422,7 @@ fold rate, raise-call rate, accept/decline/raise-back rates, *mão de onze*
 forfeit rate, talk rate, tokens and requests per match, priced-response
 coverage, and extrapolated USD cost per match.
 
-### Ratings (`runner/ratings.py`)
+### Ratings (`runner/stats.py`)
 
 * **Bradley–Terry Elo** is fitted to match wins via safeguarded Newton
   iteration with `+0.5` pseudo-wins per side per played pairing (so sweeps stay
@@ -411,7 +453,7 @@ redacting public table talk and the model's own quoted reply) and raises
 `IsolationViolation` if any hidden card leaks. The check runs after the seat's
 decision returns, stopping the match before the prompt is logged or the action
 applied so no aggregate ever counts a leaking match.
-`tests/test_runner_match.py::test_every_prompt_is_information_isolated`
+`tests/test_match.py::test_every_prompt_is_information_isolated`
 independently replays transcripts against a fresh engine to verify every prompt.
 
 ---
@@ -420,13 +462,13 @@ independently replays transcripts against a fresh engine to verify every prompt.
 
 The same round-robin also runs on Kaggle's Model Proxy using its daily quota:
 
-* **Model layer (`kbench_model.py`):** `KbenchModel` (`kind: "kbench"`) wraps
+* **Model layer (`models.py:KbenchModel`):** `KbenchModel` (`kind: "kbench"`) wraps
   the Kaggle Model Proxy and reports USD cost and provider in the same shape as
   OpenRouter.
 * **Task (`kaggle_task/truco_cheap_rr.py`):** Runs every pairing in `MODELS`
-  over `SEEDS` with duplicates. `runner.kbench_task.quick_preflight` drops
+  over `SEEDS` with duplicates. `runner.tournament.quick_preflight` drops
   overloaded models (e.g. HTTP 429) with a short probe rather than stalling on
-  long retries, and `runner.kbench_task.Budget` caps spend while admitting
+  long retries, and `runner.tournament.Budget` caps spend while admitting
   `orig + dup` pairs atomically.
 * **Wheel packaging:** Kaggle executes prebuilt wheels from the
   `lfpmb1/truco-eval-wheels` dataset (`kaggle_task/dataset/`). Code changes
@@ -489,21 +531,13 @@ and `scripted_deals=[Deal(...)]`.
 ## Repository layout
 
 ```text
-pyproject.toml        uv project config, pinned game_arena harness commit, pytest and ruff config
-uv.lock               locked dependency graph
-truco/                cards.py (ranks, manilhas, strength), match.py (TrucoMatch, tricks, hands)
-model_common.py       shared model-layer policy (max_tokens default, retry codes, cost/provider)
-openrouter_model.py   OpenRouter chat completions model layer
-kbench_model.py       Kaggle Model Proxy model layer
-anthropic_model.py    Anthropic Messages API model layer (Claude)
-decision_model.py     OpenRouter Decisions API model layer
-runner/               rules_text.py, prompts.py, decision_prompts.py, render.py, parsers.py,
-                      sampler.py, agents.py, heuristic.py, config.py, match_log.py,
-                      match_runner.py, stats.py, ratings.py, tournament.py, replay.py,
-                      kbench_task.py, version.py, cli.py
-kaggle_task/          truco_cheap_rr.py (Kaggle Benchmarks task), daily.py (automated runner)
-tests/                engine, model-layer (mock HTTP/SDK), parser, sampler, orchestrator, CLI tests
-docs/                 self-contained HTML snapshots (truco-eval-leaderboard.html, inside-truco-eval.html)
-AMBIGUITIES.md        rule edge cases and the exact resolutions implemented
-AGENTS.md             contributor & coding-agent guide (invariants, conventions, commands)
+pyproject.toml  uv project config, pinned game_arena harness commit, pytest and ruff config
+uv.lock         locked dependency graph
+truco.py        pure-Python Truco Paulista engine (cards, manilhas, tricks, hands, TrucoMatch)
+models.py       shared policy + OpenRouter, direct OpenAI/DeepSeek/Kimi, Kaggle Proxy, Anthropic, and Decisions API models
+runner/         config.py, prompts.py, agents.py, match.py, stats.py, tournament.py, cli.py
+kaggle_task/    truco_cheap_rr.py (Kaggle Benchmarks task), daily.py (automated runner)
+tests/          consolidated unit, mock HTTP/SDK, orchestrator, ratings, CLI, and 10k-match tests
+docs/           self-contained HTML snapshots (truco-eval-leaderboard.html, inside-truco-eval.html)
+AGENTS.md       minimal operational guardrails for coding agents (style/invariants live in pyproject.toml & tests/test_repo_conventions.py)
 ```
