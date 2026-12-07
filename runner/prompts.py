@@ -363,7 +363,7 @@ def prompt_substitutions(observation: dict[str, Any], legal_actions: Sequence[st
 
 QUESTION_NAME = "action"
 RULES_STATE = "Rules of Truco Paulista (the only rules in force):\n" + RULES_FOR_MODELS
-RULES_PLACEHOLDER = "<rules: decision_prompts.RULES_STATE>"
+RULES_PLACEHOLDER = "<rules: runner.prompts.RULES_STATE>"
 DECISION_INSTRUCTIONS = (
     "You control seat {seat} (Team {team}) in a game of Truco Paulista. "
     "Which legal action should you take now to maximize Team {team}'s chance "

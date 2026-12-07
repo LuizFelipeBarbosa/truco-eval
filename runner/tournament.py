@@ -283,23 +283,28 @@ def run_tournament(
   failures: list[dict[str, str]] = []
   skipped: list[dict[str, str]] = []
   done = [len(summaries)]
+  lock = threading.Lock()
 
   def _play(spec: MatchSpec):
     pairing = os.path.basename(os.path.dirname(spec.out_dir))
     try:
       s = play_fn(spec)
     except MatchSkipped as e:
-      skipped.append({"pairing": pairing, "match_id": spec.match_id, "reason": str(e)})
+      with lock:
+        skipped.append({"pairing": pairing, "match_id": spec.match_id, "reason": str(e)})
       progress(f"  [{pairing}] {spec.match_id}: SKIPPED ({str(e)[:160]})")
       return None
     except Exception as e:  # pylint: disable=broad-exception-caught
       traceback.print_exc()
-      failures.append({"pairing": pairing, "match_id": spec.match_id, "error": f"{type(e).__name__}: {e}"})
+      with lock:
+        failures.append({"pairing": pairing, "match_id": spec.match_id, "error": f"{type(e).__name__}: {e}"})
       progress(f"  [{pairing}] {spec.match_id}: FAILED ({type(e).__name__}: {str(e)[:160]})")
       return None
-    done[0] += 1
+    with lock:
+      done[0] += 1
+      completed = done[0]
     progress(f"  [{pairing}] {spec.match_id}: {s['winner_config']} wins "
-             f"{s['scores']['A']}-{s['scores']['B']} in {s['hands_played']} hands ({done[0]}/{len(specs)} done)")
+             f"{s['scores']['A']}-{s['scores']['B']} in {s['hands_played']} hands ({completed}/{len(specs)} done)")
     return s
 
   pair_key = lambda sp: (sp.seed, sp.team_a.display, sp.team_b.display)

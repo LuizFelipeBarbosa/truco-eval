@@ -133,7 +133,7 @@ def _openrouter_headers(
   return {
       "Authorization": f"Bearer {api_key}",
       "Content-Type": "application/json",
-      "HTTP-Referer": api_options.get("referer", "https://github.com/truco-eval"),
+      "HTTP-Referer": api_options.get("referer", "https://github.com/LuizFelipeBarbosa/truco-eval"),
       "X-Title": api_options.get("title", "truco-eval"),
   }
 
@@ -247,9 +247,10 @@ class OpenRouterModel(_TextMultimodalModel):
       if option in self._model_options:
         if self._PROVIDER_NAME is not None and option == "provider":
           continue
-        if self._PROVIDER_NAME == "openai" and option == "reasoning":
-          if effort := (self._model_options["reasoning"] or {}).get("effort"):
-            request["reasoning_effort"] = effort
+        if self._PROVIDER_NAME is not None and option == "reasoning":
+          if self._PROVIDER_NAME == "openai":
+            if effort := (self._model_options["reasoning"] or {}).get("effort"):
+              request["reasoning_effort"] = effort
           continue
         request[option] = self._model_options[option]
     if self._api_options.get("include_usage", self._INCLUDE_USAGE_DEFAULT):
@@ -491,8 +492,10 @@ class AnthropicModel(_TextMultimodalModel):
         "model": self._model_name,
         "max_tokens": max_tokens(self._model_options),
         "messages": [{"role": "user", "content": _anthropic_content(content)}],
-        "thinking": {"type": "adaptive", "display": "summarized"},
     }
+    thinking = self._model_options.get("thinking", {"type": "adaptive", "display": "summarized"})
+    if thinking:
+      request["thinking"] = thinking
     if system_instruction is not None:
       request["system"] = [{"type": "text", "text": system_instruction,
                             "cache_control": {"type": "ephemeral"}}]

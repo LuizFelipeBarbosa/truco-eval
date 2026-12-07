@@ -71,3 +71,25 @@ def test_cli_survives_a_failing_match(tmp_path, monkeypatch, capsys):
   assert agg["aggregate"]["matches"] == 1
   assert agg["failures"] == [{"match_id": "seed1_orig", "error": "RuntimeError: provider down"}]
   assert "seed1_orig: FAILED" in capsys.readouterr().out
+
+
+def test_cli_tournament_bots_and_exclude(tmp_path, capsys):
+  models_path = os.path.join(str(tmp_path), "models.json")
+  with open(models_path, "w", encoding="utf-8") as f:
+    json.dump([
+        {"slug": "heuristic", "label": "h"},
+        {"slug": "random", "label": "r1"},
+        {"slug": "random", "label": "r2"},
+    ], f)
+  out = os.path.join(str(tmp_path), "rr")
+  rc = cli.main([
+      "tournament", "--models-file", models_path, "--seeds", "2", "--parallel", "2",
+      "--exclude", "r1/r2", "--out", out,
+  ])
+  assert rc == 0
+  with open(os.path.join(out, "tournament.json"), encoding="utf-8") as f:
+    report = json.load(f)
+  # 2 pairings (h vs r1, h vs r2) x 2 seeds x 2 (orig+dup) = 8 matches.
+  assert report["matches_played"] == 8
+  assert report["failures"] == []
+  assert "Standings (all matches):" in capsys.readouterr().out

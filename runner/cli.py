@@ -7,6 +7,7 @@ import concurrent.futures
 import json
 import os
 import sys
+import threading
 import traceback
 from typing import Any
 
@@ -99,13 +100,15 @@ def cmd_run(args: argparse.Namespace) -> int:
   print(f"Playing {len(specs)} match(es): {team_a.display} vs {team_b.display} "
         f"(N={args.num_players}, duplicate={args.duplicate}) -> {args.out}")
   failures: list[dict[str, str]] = []
+  lock = threading.Lock()
 
   def _play(spec):
     try:
       s = truco_match.play_match(spec, assert_isolation=not args.no_isolation_check, verbose=args.verbose)
     except Exception as e:  # pylint: disable=broad-exception-caught
       traceback.print_exc()
-      failures.append({"match_id": spec.match_id, "error": f"{type(e).__name__}: {e}"})
+      with lock:
+        failures.append({"match_id": spec.match_id, "error": f"{type(e).__name__}: {e}"})
       print(f"  {spec.match_id}: FAILED ({type(e).__name__}: {str(e)[:200]})", flush=True)
       return None
     print(f"  {spec.match_id}: Team {s['winner_team']} ({s['winner_config']}) wins "

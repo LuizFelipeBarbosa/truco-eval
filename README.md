@@ -164,25 +164,25 @@ models head-to-head overall (`17–1` combined).
 
 ---
 
-### 4. Direct-API fast/cheap round-robin *(partial run, 31 matches, Dec 2026)*
+### 4. Direct-API fast/cheap round-robin *(partial run, 48 matches, Dec 2026)*
 
 Direct platform-key round-robin (`runs/direct_fast_rr/`) comparing
 `anthropic:claude-haiku-5-5`, `openai:gpt-5-mini`, `deepseek:deepseek-chat`
 (`max_tokens: 8192`), `kimi:kimi-k2.6`, and `heuristic` (target: 5 duplicate
-pairs per pairing; paused at 31 completed matches / 15 complete duplicate pairs
-+ 1 unpaired match). *Sample sizes are small and `kimi-k2.6` completed 0
-matches before pause — treat as interim results.*
+pairs per pairing; paused at 48 completed matches / 15 complete duplicate pairs
++ 18 unpaired matches). *Sample sizes are small and `kimi-k2.6` has 0 complete
+duplicate pairs (9 unpaired matches) — treat as interim results.*
 
-| Tier | Model | Provider | Matches | Wins | Win rate (95% CI) | BT Elo *(zero-centred)* | Margin/pair | Net/hand | Illegal |
+| Tier | Model | Provider | Matches | Wins | Win rate (95% CI) | BT Elo *(zero-centred, 95% CI)* | Margin/pair | Net/hand | Illegal |
 |---:|---|---|---:|---:|---:|---:|---:|---:|---:|
-| 1 | `heuristic` | Rule-based bot | 15 | 13 | 0.867 [0.67, 1.00] | **+188** [+77, +346] | +9.2 | +0.497 | n/a |
-| 2 | `claude-haiku-5.5` | Anthropic | 18 | 8 | 0.444 [0.39, 0.50] | **−31** [−72, +0] | −1.5 | −0.073 | 0.00% |
-| 2 | `gpt-5-mini` | OpenAI | 14 | 5 | 0.357 [0.33, 0.40] | **−75** [−114, −62] | −3.2 | −0.148 | 0.00% |
-| 2 | `deepseek-chat` | DeepSeek | 15 | 5 | 0.333 [0.17, 0.50] | **−82** [−214, +0] | −4.5 | −0.204 | 0.20% |
-| n/a | `kimi-k2.6` | Moonshot | 0 | 0 | n/a | n/a | n/a | n/a | n/a |
+| 1 | `heuristic` | Rule-based bot | 21 | 17 | 0.810 [0.69, 0.96] | **+162** [+99, +303] | +9.2 | +0.319 | n/a |
+| 1 | `claude-haiku-5.5` | Anthropic | 24 | 12 | 0.500 [0.40, 0.57] | **+1** [−48, +36] | −1.5 | +0.044 | 0.00% |
+| 1 | `kimi-k2.6` | Moonshot | 9 | 4 | 0.444 [0.00, 0.50] | **−24** [−289, 0] | n/a | −0.091 | 35.22% |
+| 1 | `gpt-5-mini` | OpenAI | 21 | 9 | 0.429 [0.29, 0.71] | **−33** [−120, +169] | −3.2 | −0.090 | 0.00% |
+| 1 | `deepseek-chat` | DeepSeek | 21 | 6 | 0.286 [0.17, 0.40] | **−105** [−203, −36] | −4.5 | −0.203 | 0.15% |
 
-* **Head-to-head so far:** `heuristic` went `5–1` vs. `claude-haiku-5.5`, `4–1` vs. `deepseek-chat`, and `4–0` vs. `gpt-5-mini`; among the LLMs, `claude-haiku-5.5` led `deepseek-chat` `4–2` and split `3–3` with `gpt-5-mini`, while `gpt-5-mini` and `deepseek-chat` split `2–2`.
-* **Latency & thinking behavior:** `deepseek-chat` (~2.6s/turn, ~330 output tok) and `claude-haiku-5.5` (~6s/turn, ~1.2k output tok, `$0.049`/match) were fast; `gpt-5-mini` averaged ~30s/turn (~1.8k tok at default `medium` reasoning); `kimi-k2.6` ran in thinking mode by default, spending ~5k–8k reasoning tokens and ~100–200s per turn (pass `"thinking": {"type": "disabled"}` or a `-highspeed` model for fast runs).
+* **Head-to-head so far:** `heuristic` went `6–1` vs. `claude-haiku-5.5`, `5–1` vs. `deepseek-chat`, `4–2` vs. `gpt-5-mini`, and `2–0` vs. `kimi-k2.6`; among the LLMs, `claude-haiku-5.5` led `deepseek-chat` `4–3`, `gpt-5-mini` `4–3`, and `kimi-k2.6` `3–0`, `gpt-5-mini` led `deepseek-chat` `4–2`, and `kimi-k2.6` went `2–0` against both `gpt-5-mini` and `deepseek-chat` (all 9 `kimi-k2.6` matches were unpaired).
+* **Latency & thinking behavior:** `deepseek-chat` (~2.7s/turn, ~333 output tok) and `claude-haiku-5.5` (~6.7s/turn, ~1.3k output tok, `$0.047`/match) were fast; `gpt-5-mini` averaged ~35s/turn (~2.0k output tok at default `medium` reasoning); `kimi-k2.6` ran in thinking mode by default, spending ~11.0k reasoning tokens and ~300s per turn and frequently hitting the `max_tokens` ceiling (35.22% illegal replies, 10.5% random fallbacks; pass `"thinking": {"type": "disabled"}` or a `-highspeed` model for fast runs).
 
 ---
 

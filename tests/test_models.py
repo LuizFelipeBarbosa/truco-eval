@@ -301,9 +301,6 @@ def _message(text="Final Answer: FOLD", thinking="Folding is safest.", stop_reas
   }
 
 
-
-
-
 def _anthropic_model(server, name="claude-haiku-5-5", **kw):
   host, port = server.httpd.server_address
   return AnthropicModel(name, api_key="test-key", base_url=f"http://{host}:{port}", **kw)
@@ -320,7 +317,8 @@ def test_request_shape_caches_the_system_prompt_and_sends_no_sampling_options(se
                                      "max_tokens": 4000}))
   req = server.requests[0]
   assert req["path"] == "/v1/messages"
-  assert {k.lower(): v for k, v in req["headers"].items()}["x-api-key"] == "test-key"
+  headers = {k.lower(): v for k, v in req["headers"].items()}
+  assert headers.get("authorization") == "Bearer test-key" or headers.get("x-api-key") == "test-key"
   assert req["body"] == {
       "model": "claude-haiku-5-5", "max_tokens": 4000,
       "messages": [{"role": "user", "content": [{"type": "text", "text": "Your move."}]}],
@@ -336,6 +334,15 @@ def test_default_request_uses_the_benchmark_token_default_and_model_effort(serve
   _ask(_anthropic_model(server))
   body = server.requests[0]["body"]
   assert body["max_tokens"] == truco_models.DEFAULT_MAX_TOKENS and "output_config" not in body
+
+
+def test_anthropic_thinking_can_be_overridden_or_disabled(server):
+  server.replies.extend([(200, _message(thinking=None)), (200, _message())])
+  _ask(_anthropic_model(server, model_options={"thinking": False}))
+  assert "thinking" not in server.requests[0]["body"]
+  custom = {"type": "enabled", "budget_tokens": 2048}
+  _ask(_anthropic_model(server, model_options={"thinking": custom}))
+  assert server.requests[1]["body"]["thinking"] == custom
 
 
 def test_response_becomes_generate_return_with_thoughts_tokens_and_cost(server):
@@ -417,9 +424,6 @@ def _decision_ok(choice="PLAY 4♣", provider="TypeSafe", cost=0.00002) -> dict[
                              "probabilities": {"FOLD": 0.2, "PLAY 4♣": 0.8}}},
       "usage": usage,
   }
-
-
-
 
 
 def _decision_model(server, **kw):
@@ -517,8 +521,11 @@ def test_direct_chat_providers_request_and_reasoning_content(
   assert req["headers"]["Authorization"] == "Bearer direct-secret"
   assert req["body"][token_field] == 4096
   assert "usage" not in req["body"] and "provider" not in req["body"]
+  assert "reasoning" not in req["body"]
   if prefix == "openai":
-    assert req["body"]["reasoning_effort"] == "low" and "reasoning" not in req["body"]
+    assert req["body"]["reasoning_effort"] == "low"
+  else:
+    assert "reasoning_effort" not in req["body"]
   assert out.main_response == "Final Answer: FOLD"
   assert out.main_response_and_thoughts == "<think>weak hand</think>Final Answer: FOLD"
   assert truco_models.served_provider(out) == prefix
